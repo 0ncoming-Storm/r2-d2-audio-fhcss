@@ -14,7 +14,11 @@ package Fhcss_Types with SPARK_Mode is
    Header_Symbols      : constant := 4;
    Sync_Symbols        : constant := Preamble_Symbols + Sfd_Symbols;
    Max_Payload         : constant := 128;
-   Max_Payload_Symbols : constant := 455;
+   RS_Parity           : constant := 32;
+   RS_Max_Errors       : constant := RS_Parity / 2;
+   Max_Data_Bytes      : constant := Max_Payload + 2;
+   Max_Codeword        : constant := Max_Data_Bytes + RS_Parity;
+   Max_Payload_Symbols : constant := 2 * Max_Codeword;
    Max_Frame_Symbols   : constant :=
      Sync_Symbols + Header_Symbols + Max_Payload_Symbols;
    Default_Seed        : constant := 16#ACE1#;
@@ -33,7 +37,8 @@ package Fhcss_Types with SPARK_Mode is
    subtype Byte is Interfaces.Unsigned_8;
    subtype Word16 is Interfaces.Unsigned_16;
    subtype Payload_Length is Natural range 0 .. Max_Payload;
-   subtype Payload_Symbol_Count is Natural range 7 .. Max_Payload_Symbols;
+   subtype Payload_Symbol_Count is Natural range 2 * (RS_Parity + 2)
+     .. Max_Payload_Symbols;
    subtype Frame_Count is Natural range 21 .. Max_Frame_Symbols;
 
    type Complex is record

@@ -43,7 +43,7 @@ package Fhcss_Decoder with SPARK_Mode is
       Payload     : Byte_Array (0 .. Max_Payload - 1) := (others => 0);
       Payload_Len : Natural range 0 .. Max_Payload := 0;
       Snr_Ratio   : Float := 0.0;
-      Corrected   : Natural range 0 .. 2 * (Max_Payload + 2) := 0;
+      Corrected   : Natural range 0 .. RS_Max_Errors := 0;
    end record;
 
    type Event_Array is array (1 .. Max_Events) of Decoder_Event;

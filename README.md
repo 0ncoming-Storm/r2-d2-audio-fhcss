@@ -6,7 +6,7 @@ acoustic modem (`fhcss_modem`) with a Python/Textual chat client
 
 ## Layout
 
-- `src/` — Ada 2022 + SPARK DSP, framing, FEC, CRC, decoder, PulseAudio CLI
+- `src/` — Ada 2022 + SPARK DSP, framing, Reed–Solomon FEC, CRC, decoder, PulseAudio CLI
 - `scripts/gen_tables.py` — generates C chirp/window tables and accessors
 - `tests/test_loopback.py` — acoustic loopback test with noise and echo
 - `tui/droidchat.py` — Textual chat client using `fhcss_modem --listen --json`
@@ -21,7 +21,11 @@ alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
 uv run --project tui --with pytest pytest tests/test_loopback.py -q
 ```
 
-Proof status: all 598 checks proved at level 4. The level-2 DSP-only run
+Payload protection: shortened Reed–Solomon over GF(256), 32 parity bytes
+(corrects up to 16 byte errors), followed by CRC16 detection. No Hamming
+code is used.
+
+Proof status: see `docs/spark_proof_summary.txt`. The level-2 DSP-only run
 previously hit the default 5 s per-check prover limit on 3 checks.
 
 ## CLI

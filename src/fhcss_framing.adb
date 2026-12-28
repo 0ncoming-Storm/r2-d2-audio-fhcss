@@ -1,13 +1,12 @@
 with Interfaces; use Interfaces;
 with Fhcss_Crc;
-with Fhcss_Hamming;
+with Fhcss_RS;
 with Fhcss_Lfsr;
 
 package body Fhcss_Framing with SPARK_Mode is
    use type Interfaces.Unsigned_8;
    use type Interfaces.Unsigned_16;
    use Fhcss_Crc;
-   use Fhcss_Hamming;
    use Fhcss_Lfsr;
 
    function Hi_Nibble (B : Byte) return Nibble is
@@ -23,7 +22,7 @@ package body Fhcss_Framing with SPARK_Mode is
    function Payload_Symbols_For (Length : Payload_Length)
                                  return Payload_Symbol_Count is
    begin
-      return (7 * (Length + 2) + 1) / 2;
+      return 2 * (Length + 2 + RS_Parity);
    end Payload_Symbols_For;
 
    function Gray (D : Nibble) return Nibble is
@@ -79,9 +78,10 @@ package body Fhcss_Framing with SPARK_Mode is
       Len_Byte : constant Byte := Byte (Len);
       Crc8_Val : constant Byte := CRC8_Byte (0, Len_Byte);
       Crc      : constant Word16 := CRC16 (Payload);
-      Buf      : Byte_Array (0 .. Max_Payload + 1) := (others => 0);
-      Bits     : Nibble_Array (0 .. 1819) := (others => 0);
-      N_Bits   : constant Natural := 14 * (Len + 2);
+      Data     : Byte_Array (0 .. Max_Data_Bytes - 1) := (others => 0);
+      Code_Buf : Byte_Array (0 .. Max_Codeword - 1) := (others => 0);
+      Parity   : Byte_Array (0 .. RS_Parity - 1) := (others => 0);
+      N_Bytes  : constant Natural := Len + 2 + RS_Parity;
       N_Syms   : constant Payload_Symbol_Count := Payload_Symbols_For (Len);
       Hdr      : constant Nibble_Array (0 .. 3) :=
         (Hi_Nibble (Len_Byte), Lo_Nibble (Len_Byte),
@@ -105,38 +105,27 @@ package body Fhcss_Framing with SPARK_Mode is
       end loop;
 
       for I in 0 .. Len - 1 loop
-         Buf (I) := Payload (I);
+         Data (I) := Payload (I);
       end loop;
-      Buf (Len) := Byte (Shift_Right (Crc, 8) mod 256);
-      Buf (Len + 1) := Byte (Crc mod 256);
+      Data (Len) := Byte (Shift_Right (Crc, 8) mod 256);
+      Data (Len + 1) := Byte (Crc mod 256);
+
+      Fhcss_RS.Encode (Data (0 .. Len + 1), Parity);
 
       for J in 0 .. Len + 1 loop
-         declare
-            Code_Hi : constant Byte := Encode (Hi_Nibble (Buf (J)));
-            Code_Lo : constant Byte := Encode (Lo_Nibble (Buf (J)));
-         begin
-            for K in 0 .. 6 loop
-               Bits (14 * J + K) := Bit_At (Code_Hi, 6 - K);
-               Bits (14 * J + 7 + K) := Bit_At (Code_Lo, 6 - K);
-            end loop;
-         end;
+         Code_Buf (J) := Data (J);
+      end loop;
+      for J in 0 .. RS_Parity - 1 loop
+         Code_Buf (Len + 2 + J) := Parity (J);
       end loop;
 
+      pragma Assert (N_Syms = 2 * N_Bytes);
       for Sym in 0 .. N_Syms - 1 loop
          declare
-            B0 : constant Nibble :=
-              (if 4 * Sym + 0 < N_Bits and then Bits (4 * Sym + 0) = 1
-               then 1 else 0);
-            B1 : constant Nibble :=
-              (if 4 * Sym + 1 < N_Bits and then Bits (4 * Sym + 1) = 1
-               then 1 else 0);
-            B2 : constant Nibble :=
-              (if 4 * Sym + 2 < N_Bits and then Bits (4 * Sym + 2) = 1
-               then 1 else 0);
-            B3 : constant Nibble :=
-              (if 4 * Sym + 3 < N_Bits and then Bits (4 * Sym + 3) = 1
-               then 1 else 0);
-            V  : constant Nibble := B0 * 8 + B1 * 4 + B2 * 2 + B3;
+            Byte_Idx : constant Natural := Sym / 2;
+            V        : constant Nibble :=
+              (if Sym mod 2 = 0 then Hi_Nibble (Code_Buf (Byte_Idx))
+               else Lo_Nibble (Code_Buf (Byte_Idx)));
          begin
             Next (H, Ch);
             Frame (Sync_Symbols + Header_Symbols + Sym) :=
@@ -171,66 +160,39 @@ package body Fhcss_Framing with SPARK_Mode is
                              Payload_Len : out Natural;
                              Corrected : out Natural;
                              Valid     : out Boolean) is
-      Buf     : Byte_Array (0 .. Max_Payload + 1) := (others => 0);
-      Code    : Byte;
-      Nib_Hi  : Nibble;
-      Nib_Lo  : Nibble;
-      Corr    : Boolean;
-      Total_Corr : Natural := 0;
-      Calc_Crc : Word16;
-      Exp_Crc  : Word16;
+      N_Bytes   : constant Natural := Length + 2 + RS_Parity;
+      Code_Buf  : Byte_Array (0 .. Max_Codeword - 1) := (others => 0);
+      Rs_Corr   : Natural;
+      Rs_Valid  : Boolean;
+      Calc_Crc  : Word16;
+      Exp_Crc   : Word16;
    begin
       Payload := (others => 0);
-      for J in 0 .. Length + 1 loop
-         pragma Loop_Invariant (Total_Corr <= 2 * J);
-         Code := 0;
-         for K in 0 .. 6 loop
-            declare
-               Bit_Index : constant Natural := 14 * J + K;
-               Sym_Idx   : constant Natural := Bit_Index / 4;
-               Bit_Val   : constant Nibble :=
-                 Bit_At (Byte (Symbols (Sym_Idx)), 3 - Bit_Index mod 4);
-            begin
-               Code := Code * 2 + Byte (Bit_Val);
-            end;
-         end loop;
-         Decode (Code, Nib_Hi, Corr);
-         if Corr then
-            Total_Corr := Total_Corr + 1;
-         end if;
-
-         Code := 0;
-         for K in 0 .. 6 loop
-            declare
-               Bit_Index : constant Natural := 14 * J + 7 + K;
-               Sym_Idx   : constant Natural := Bit_Index / 4;
-               Bit_Val   : constant Nibble :=
-                 Bit_At (Byte (Symbols (Sym_Idx)), 3 - Bit_Index mod 4);
-            begin
-               Code := Code * 2 + Byte (Bit_Val);
-            end;
-         end loop;
-         Decode (Code, Nib_Lo, Corr);
-         if Corr then
-            Total_Corr := Total_Corr + 1;
-         end if;
-
-         Buf (J) := Byte (Nib_Hi * 16 + Nib_Lo);
+      pragma Assert (Symbols'Length >= 2 * N_Bytes);
+      for J in 0 .. N_Bytes - 1 loop
+         declare
+            Hi : constant Nibble := Symbols (2 * J);
+            Lo : constant Nibble := Symbols (2 * J + 1);
+         begin
+            Code_Buf (J) := Byte (Hi * 16 + Lo);
+         end;
       end loop;
+
+      Fhcss_RS.Decode (Code_Buf, Length + 2, Rs_Corr, Rs_Valid);
 
       if Length = 0 then
          Calc_Crc := 16#FFFF#;
       else
-         Calc_Crc := CRC16 (Buf (0 .. Length - 1));
+         Calc_Crc := CRC16 (Code_Buf (0 .. Length - 1));
       end if;
-      Exp_Crc := Word16 (Buf (Length)) * 256 + Word16 (Buf (Length + 1));
+      Exp_Crc := Word16 (Code_Buf (Length)) * 256
+        + Word16 (Code_Buf (Length + 1));
 
-      pragma Assert (Total_Corr <= 2 * (Length + 2));
       Payload_Len := Length;
-      Corrected := Total_Corr;
-      Valid := Calc_Crc = Exp_Crc;
+      Corrected := Rs_Corr;
+      Valid := Rs_Valid and then Calc_Crc = Exp_Crc;
       for I in 0 .. Length - 1 loop
-         Payload (I) := Buf (I);
+         Payload (I) := Code_Buf (I);
       end loop;
    end Decode_Payload;
 end Fhcss_Framing;

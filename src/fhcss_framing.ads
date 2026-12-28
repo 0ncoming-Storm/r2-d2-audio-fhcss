@@ -1,11 +1,11 @@
---  Packet framing: preamble, SFD, header, Hamming-coded payload.
+--  Packet framing: preamble, SFD, header, Reed-Solomon-coded payload.
 with Fhcss_Types; use Fhcss_Types;
 
 package Fhcss_Framing with SPARK_Mode is
    function Payload_Symbols_For (Length : Payload_Length)
                                  return Payload_Symbol_Count
-     with Post => Payload_Symbols_For'Result = (7 * (Length + 2) + 1) / 2
-                  and 4 * Payload_Symbols_For'Result >= 14 * (Length + 2);
+     with Post => Payload_Symbols_For'Result =
+       2 * (Length + 2 + RS_Parity);
 
    function Gray (D : Nibble) return Nibble;
    function Gray_Inverse (G : Nibble) return Nibble;
@@ -29,10 +29,10 @@ package Fhcss_Framing with SPARK_Mode is
                              Valid     : out Boolean)
      with Pre => Symbols'First = 0
                  and then Symbols'Last <= Max_Payload_Symbols
-                 and then Symbols'Length >= 1
-                 and then 4 * Symbols'Length >= 14 * (Length + 2)
+                 and then Symbols'Length >= 2 * (Length + 2 + RS_Parity)
                  and then Payload'First = 0
                  and then Payload'Last <= Max_Payload - 1
                  and then Payload'Length >= Length,
-          Post => Payload_Len = Length;
+          Post => Payload_Len = Length
+                  and then Corrected <= RS_Max_Errors;
 end Fhcss_Framing;

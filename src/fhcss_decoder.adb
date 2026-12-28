@@ -190,7 +190,7 @@ package body Fhcss_Decoder with SPARK_Mode is
                      Events (Event_Count).Payload_Len := P_Len;
                      Events (Event_Count).Snr_Ratio := Avg;
                      Events (Event_Count).Corrected :=
-                       Corr_Count mod (2 * (Max_Payload + 2) + 1);
+                       Corr_Count mod (RS_Max_Errors + 1);
                   end if;
                else
                   if Event_Count < Max_Events then

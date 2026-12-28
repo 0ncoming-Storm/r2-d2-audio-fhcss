@@ -1,32 +1,34 @@
 FH-CSS Acoustic Modem SPARK Proof Summary
 ===========================================
-Date: 2026-12-28T04:16:55Z
-Project: fhcss_modem (Alire crate, Ada 2022 + C table data)
+Date: 2026-12-28T04:33:29Z
+Project: fhcss_modem (Alire crate, Ada 2022 + C table/GF helpers)
 Command: alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
 
-Result: Success: all checks proved (598 checks).
+Result: Success: all checks proved (555 checks).
+
+FEC: shortened Reed-Solomon over GF(256), 32 parity bytes (up to 16 byte errors), CRC16 outer check.
 
 Full log tail:
---> fhcss_crc.adb:20:27
+   60 |          S3     : Float range 0.0 .. 450.0 := 0.0;
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
- info: unrolling loop [info-unrolling-inlining]
---> fhcss_crc.adb:29:23
-
- info: cannot unroll loop (too many loop iterations) [info-unrolling-inlining]
---> fhcss_crc.adb:42:27
- info: cannot unroll loop (too many loop iterations) [info-unrolling-inlining]
---> fhcss_decoder.adb:22:35
-
- info: unrolling loop [info-unrolling-inlining]
---> fhcss_decoder.adb:73:51
-
- info: unrolling loop [info-unrolling-inlining]
---> fhcss_decoder.adb:84:49
+ warning: initialization of "Cycles" has no effect
+--> fhcss_dsp.adb:61:07
+   61 |          Cycles : Float range -500.0 .. 500.0 := 0.0;
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
  info: cannot unroll loop (too many loop iterations) [info-unrolling-inlining]
---> fhcss_decoder.adb:252:30
-Success: all checks proved (598 checks).
+--> fhcss_dsp.adb:105:31
+
+ warning: initialization of "Power" has no effect
+--> fhcss_dsp.adb:362:07
+  362 |          Power      : Float range 0.0 .. 2.0E8 := 0.0;
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+ info: cannot unroll loop (too many loop iterations) [info-unrolling-inlining]
+--> fhcss_dsp.adb:370:40
+Success: all checks proved (555 checks).
 Summary logged in /home/storm/Projects/fhcss-acoustic-modem/obj/development/gnatprove/gnatprove.out
 
 Note: A level-2 DSP-only run (-u fhcss_dsp.adb -j 8) left 3 checks unproved due to
-the 5 s per-check prover time limit; level 4 proved all 598 project checks.
+the 5 s per-check prover time limit; level 4 proved all 555 project checks.
