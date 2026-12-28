@@ -4,7 +4,7 @@ with Fhcss_Tables; use Fhcss_Tables;
 
 package Fhcss_Dsp with SPARK_Mode is
    function Reduce_Angle (Cycles : Float) return Float
-     with Pre => Cycles >= 0.0 and Cycles <= 500.0,
+     with Pre => Cycles >= -500.0 and Cycles <= 500.0,
           Post => Reduce_Angle'Result >= -10000.0
                   and Reduce_Angle'Result <= 10000.0;
 
@@ -14,19 +14,24 @@ package Fhcss_Dsp with SPARK_Mode is
                                 Buf    : in out Sample_Array;
                                 Offset : Natural)
      with Pre => Buf'First = 0
-                 and Offset + Symbol_Samples <= Buf'Length;
+                 and then Buf'Last >= Symbol_Samples - 1
+                 and then Offset <= Buf'Last - (Symbol_Samples - 1);
 
    procedure Synthesize_Frame (Frame : Frame_Plan;
                                Count : Frame_Count;
                                Buf   : in out Sample_Array)
      with Pre => Buf'First = 0
-                 and Buf'Length = Count * Symbol_Samples;
+                 and then Count >= 1
+                 and then Buf'Last = Count * Symbol_Samples - 1;
 
-   function Corr_Metric (X        : Sample_Array;
-                         Start    : Natural;
-                         Template : Complex_Table) return Float
+   function Corr_Metric (X     : Sample_Array;
+                         Start : Natural;
+                         Down  : Boolean) return Float
      with Pre => X'First = 0
-                 and Start + Symbol_Samples <= X'Length;
+                 and then X'Last >= Symbol_Samples - 1
+                 and then Start <= X'Last - (Symbol_Samples - 1),
+          Post => Corr_Metric'Result >= 0.0
+                  and Corr_Metric'Result <= 2.5E27;
 
    procedure Demodulate (X           : Sample_Array;
                          Start       : Natural;
@@ -34,12 +39,15 @@ package Fhcss_Dsp with SPARK_Mode is
                          Data_Nibble : out Nibble;
                          Snr_Ratio   : out Float)
      with Pre => X'First = 0
-                 and Start + Symbol_Samples <= X'Length;
+                 and then X'Last >= Symbol_Samples - 1
+                 and then Start <= X'Last - (Symbol_Samples - 1),
+          Post => Snr_Ratio >= 0.0 and Snr_Ratio <= 1.0E6;
 
    function Refine_Sync (X     : Sample_Array;
                          Start : Natural) return Natural
      with Pre => X'First = 0
-                 and Start + 6 * Symbol_Samples + 24 <= X'Length,
+                 and then X'Last >= 6 * Symbol_Samples + 24 - 1
+                 and then Start <= X'Last - (6 * Symbol_Samples + 24 - 1),
           Post => Refine_Sync'Result <= Start + 24
                   and (if Start >= 24 then
                           Refine_Sync'Result >= Start - 24

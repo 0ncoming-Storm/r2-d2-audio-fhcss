@@ -57,9 +57,13 @@ package Fhcss_Decoder with SPARK_Mode is
      with Pre => Samples'First = 0
                  and Samples'Length <= Feed_Chunk_Max
                  and State.Pos <= State.Len
-                 and State.Len <= Buffer_Capacity - Feed_Chunk_Max,
+                 and State.Len <= Buffer_Capacity - Feed_Chunk_Max
+                 and State.Snr_Sum >= 0.0
+                 and State.Snr_Sum <= 4.01E8,
           Post => State.Pos = 0
                   and State.Pos <= State.Len
                   and State.Len <= Pending_Max
+                  and State.Snr_Sum >= 0.0
+                  and State.Snr_Sum <= 4.01E8
                   and Event_Count <= Max_Events;
 end Fhcss_Decoder;

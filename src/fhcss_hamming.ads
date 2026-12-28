@@ -6,7 +6,8 @@ package Fhcss_Hamming with SPARK_Mode is
    function Encode (D : Nibble) return Byte;
 
    function Bit_At (Code : Byte; Pos : Natural) return Nibble
-     with Pre => Pos < 8;
+     with Pre => Pos < 8,
+          Post => Bit_At'Result <= 1;
 
    procedure Decode (Code : Byte; D : out Nibble; Corrected : out Boolean)
      with Post => D <= 15;

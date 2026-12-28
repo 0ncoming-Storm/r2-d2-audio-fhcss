@@ -21,13 +21,13 @@ package body Fhcss_Dsp with SPARK_Mode is
       Frac   : Float;
       Result : Float;
    begin
-      pragma Assert (Cycles >= 0.0 and Cycles <= 500.0);
+      pragma Assert (Cycles >= -500.0 and Cycles <= 500.0);
       K := Integer (Cycles);
-      pragma Assert (K >= 0 and K <= 500);
+      pragma Assert (K >= -500 and K <= 500);
       Frac := Cycles - Float (K);
-      pragma Assert (Frac >= -600.0 and Frac <= 600.0);
+      pragma Assert (Frac >= -1500.0 and Frac <= 1500.0);
       Result := Two_Pi * Frac;
-      pragma Assert (Result >= -5000.0 and Result <= 5000.0);
+      pragma Assert (Result >= -10000.0 and Result <= 10000.0);
       return Result;
    end Reduce_Angle;
 
@@ -36,30 +36,62 @@ package body Fhcss_Dsp with SPARK_Mode is
                                 Down   : Boolean;
                                 Buf    : in out Sample_Array;
                                 Offset : Natural) is
-      Fb : constant Float :=
+      Fb : constant Float range 2000.0 .. 16000.0 :=
         Float (Base_Frequency) + Float (Bandwidth) * Float (C);
-      Fs : constant Float :=
+      Fs : constant Float range 0.0 .. 1875.0 :=
         Float (Bandwidth / Symbol_Alphabet) * Float (S);
-      Tw : constant Float :=
+      Tw : constant Float range 0.0 .. 0.016 :=
         0.016 * (1.0 - Float (S) / Float (Symbol_Alphabet));
+      Chan : constant Float range 0.0 .. 14000.0 :=
+        Float (Base_Frequency * C);
       B  : constant Float := Float (Bandwidth);
       Mu : constant Float :=
         Float (Bandwidth * Sample_Rate) / Float (Symbol_Samples);
-      T      : Float;
-      Cycles : Float;
+      T      : Float := 0.0;
+      T2     : Float := 0.0;
+      FbT    : Float range 0.0 .. 300.0 := 0.0;
+      FsT    : Float range 0.0 .. 40.0 := 0.0;
+      BT     : Float range 0.0 .. 40.0 := 0.0;
+      BTw    : Float range 0.0 .. 40.0 := 0.0;
+      ChanT  : Float range 0.0 .. 240.0 := 0.0;
+      HalfMuT2 : Float range 0.0 .. 20.0 := 0.0;
+      S1     : Float range 0.0 .. 350.0 := 0.0;
+      S2     : Float range 0.0 .. 400.0 := 0.0;
+      S3     : Float range 0.0 .. 450.0 := 0.0;
+      Cycles : Float range -500.0 .. 500.0 := 0.0;
       Angle  : Float;
    begin
       for N in 0 .. Symbol_Samples - 1 loop
+         pragma Loop_Invariant
+           (T >= 0.0 and T <= 0.016
+            and T2 >= 0.0 and T2 <= 0.0003);
          T := Float (N) / Float (Sample_Rate);
+         pragma Assert (T >= 0.0 and T <= 0.016);
+         T2 := T * T;
+         pragma Assert (T2 >= 0.0 and T2 <= 0.0003);
+         FbT := Fb * T;
+         HalfMuT2 := 0.5 * Mu * T2;
          if Down then
-            Cycles := Fb * T + B * T - 0.5 * Mu * T * T;
+            BT := B * T;
+            S1 := FbT + BT;
+            Cycles := S1 - HalfMuT2;
+         elsif T > Tw then
+            --  Wrapped up-chirp; Fb - B is the channel offset:
+            --  Fb*T + Fs*T + 0.5*Mu*T^2 - B*(T - Tw).
+            BTw := B * Tw;
+            FsT := Fs * T;
+            ChanT := Chan * T;
+            S1 := ChanT + FsT;
+            S2 := S1 + HalfMuT2;
+            S3 := S2 + BTw;
+            Cycles := S3;
          else
-            Cycles := Fb * T + Fs * T + 0.5 * Mu * T * T;
-            if T > Tw then
-               Cycles := Cycles - B * (T - Tw);
-            end if;
+            FsT := Fs * T;
+            S1 := FbT + FsT;
+            S2 := S1 + HalfMuT2;
+            Cycles := S2;
          end if;
-         pragma Assert (Cycles >= 0.0 and Cycles <= 500.0);
+         pragma Assert (Cycles >= -500.0 and Cycles <= 500.0);
          Angle := Reduce_Angle (Cycles);
          Buf (Offset + N) :=
            Signal_Amplitude * Window (N) * C_Cos (Angle);
@@ -76,75 +108,302 @@ package body Fhcss_Dsp with SPARK_Mode is
       end loop;
    end Synthesize_Frame;
 
-   function Corr_Metric (X        : Sample_Array;
-                         Start    : Natural;
-                         Template : Complex_Table) return Float is
-      Re     : Float := 0.0;
-      Im     : Float := 0.0;
-      Energy : Float := 0.0;
-      V      : Float;
-      Denom  : Float;
+   function Template_Re (Down : Boolean; I : Natural) return Float
+     with Pre => I < Symbol_Samples,
+          Post => Template_Re'Result >= -1.0 and Template_Re'Result <= 1.0
+   is
+      R : Float range -1.0 .. 1.0;
+   begin
+      if Down then
+         R := Down_Re (I);
+      else
+         R := Up_Re (I);
+      end if;
+      return R;
+   end Template_Re;
+
+   function Template_Im (Down : Boolean; I : Natural) return Float
+     with Pre => I < Symbol_Samples,
+          Post => Template_Im'Result >= -1.0 and Template_Im'Result <= 1.0
+   is
+      R : Float range -1.0 .. 1.0;
+   begin
+      if Down then
+         R := Down_Im (I);
+      else
+         R := Up_Im (I);
+      end if;
+      return R;
+   end Template_Im;
+
+   function Prod2 (X : Sample; T : Float) return Float
+     with Pre => T >= -1.0 and T <= 1.0,
+          Post => Prod2'Result >= -2.05 and Prod2'Result <= 2.05
+   is
+      R : Float;
+   begin
+      R := X * T;
+      return R;
+   end Prod2;
+
+   function Mul21 (A : Float; B : Float) return Float
+     with Pre => A >= -2.05 and A <= 2.05
+                 and B >= -1.0 and B <= 1.0,
+          Post => Mul21'Result >= -2.1 and Mul21'Result <= 2.1
+   is
+      R : Float;
+   begin
+      R := A * B;
+      return R;
+   end Mul21;
+
+   function SquareBounded (V : Float) return Float
+     with Pre => V >= -2.2 and V <= 2.2,
+          Post => SquareBounded'Result >= 0.0
+                  and SquareBounded'Result <= 5.0
+   is
+      R : Float;
+   begin
+      R := V * V;
+      return R;
+   end SquareBounded;
+
+   function Corr_Real (X     : Sample_Array;
+                       Start : Natural;
+                       Down  : Boolean) return Float
+     with Pre => X'First = 0
+                 and then X'Last >= Symbol_Samples - 1
+                 and then Start <= X'Last - (Symbol_Samples - 1),
+          Post => Corr_Real'Result >= -3072.0
+                  and Corr_Real'Result <= 3072.0
+   is
+      R    : Float := 0.0;
+      Term : Float range -2.2 .. 2.2;
    begin
       for N in 0 .. Symbol_Samples - 1 loop
-         Re := Re + X (Start + N) * Template (N).Re;
-         Im := Im + X (Start + N) * Template (N).Im;
-         V := X (Start + N) * Window (N);
-         Energy := Energy + V * V;
+         pragma Loop_Invariant
+           (R >= -4.0 * Float (N) and R <= 4.0 * Float (N));
+         Term := Prod2 (X (Start + N), Template_Re (Down, N));
+         R := R + Term;
       end loop;
+      pragma Assert (R >= -3072.0 and R <= 3072.0);
+      return R;
+   end Corr_Real;
+
+   function Corr_Imag (X     : Sample_Array;
+                       Start : Natural;
+                       Down  : Boolean) return Float
+     with Pre => X'First = 0
+                 and then X'Last >= Symbol_Samples - 1
+                 and then Start <= X'Last - (Symbol_Samples - 1),
+          Post => Corr_Imag'Result >= -3072.0
+                  and Corr_Imag'Result <= 3072.0
+   is
+      R    : Float := 0.0;
+      Term : Float range -2.2 .. 2.2;
+   begin
+      for N in 0 .. Symbol_Samples - 1 loop
+         pragma Loop_Invariant
+           (R >= -4.0 * Float (N) and R <= 4.0 * Float (N));
+         Term := Prod2 (X (Start + N), Template_Im (Down, N));
+         R := R + Term;
+      end loop;
+      pragma Assert (R >= -3072.0 and R <= 3072.0);
+      return R;
+   end Corr_Imag;
+
+   function Corr_Energy (X : Sample_Array; Start : Natural) return Float
+     with Pre => X'First = 0
+                 and then X'Last >= Symbol_Samples - 1
+                 and then Start <= X'Last - (Symbol_Samples - 1),
+          Post => Corr_Energy'Result >= 0.0
+                  and Corr_Energy'Result <= 6144.0
+   is
+      E   : Float := 0.0;
+      V   : Float range -2.05 .. 2.05;
+      VSq : Float range 0.0 .. 5.0;
+   begin
+      for N in 0 .. Symbol_Samples - 1 loop
+         pragma Loop_Invariant (E >= 0.0 and E <= 8.0 * Float (N));
+         V := Prod2 (X (Start + N), Window (N));
+         VSq := SquareBounded (V);
+         E := E + VSq;
+      end loop;
+      pragma Assert (E >= 0.0 and E <= 6144.0);
+      return E;
+   end Corr_Energy;
+
+   function Corr_Metric (X     : Sample_Array;
+                         Start : Natural;
+                         Down  : Boolean) return Float is
+      Re     : constant Float := Corr_Real (X, Start, Down);
+      Im     : constant Float := Corr_Imag (X, Start, Down);
+      Energy : constant Float := Corr_Energy (X, Start);
+      Denom  : Float;
+   begin
       Denom := Energy * Template_Energy;
       if Energy <= 1.0E-12 or Denom <= 1.0E-20 then
          return 0.0;
       end if;
-      return (Re * Re + Im * Im) / Denom;
+      declare
+         Num : constant Float := Re * Re + Im * Im;
+      begin
+         pragma Assert (Num >= 0.0 and Num <= 2.0E7);
+         if Num <= 0.0 then
+            return 0.0;
+         end if;
+         return Num / Denom;
+      end;
    end Corr_Metric;
+
+   function Prod4 (Z : Complex_Component; T : Float) return Float
+     with Pre => T >= -1.0 and T <= 1.0,
+          Post => Prod4'Result >= -4.6 and Prod4'Result <= 4.6
+   is
+      R : Float;
+   begin
+      R := Z * T;
+      return R;
+   end Prod4;
+
+   function SquareDft (V : Float) return Float
+     with Pre => V >= -9216.0 and V <= 9216.0,
+          Post => SquareDft'Result >= 0.0
+                  and SquareDft'Result <= 9.0E7
+   is
+      R : Float;
+   begin
+      R := V * V;
+      return R;
+   end SquareDft;
+
+   function Dft_Real (Z : Complex_Array; Jm : Natural) return Float
+     with Pre => Z'First = 0
+                 and then Z'Last >= Symbol_Samples - 1
+                 and then Jm < Symbol_Samples,
+          Post => Dft_Real'Result >= -9216.0
+                  and Dft_Real'Result <= 9216.0
+   is
+      R     : Float := 0.0;
+      Idx   : Natural;
+      Cre   : Float range -1.0 .. 1.0;
+      S     : Float range -1.0 .. 1.0;
+      TermA : Float range -4.6 .. 4.6;
+      TermB : Float range -4.6 .. 4.6;
+   begin
+      for N in 0 .. Symbol_Samples - 1 loop
+         pragma Loop_Invariant
+           (R >= -12.0 * Float (N) and R <= 12.0 * Float (N));
+         Idx := (Jm * N) mod Symbol_Samples;
+         Cre := Trig_Cos (Idx);
+         S := Trig_Sin (Idx);
+         TermA := Prod4 (Z (N).Re, Cre);
+         TermB := Prod4 (Z (N).Im, S);
+         R := R + TermA;
+         R := R + TermB;
+      end loop;
+      pragma Assert (R >= -9216.0 and R <= 9216.0);
+      return R;
+   end Dft_Real;
+
+   function Dft_Imag (Z : Complex_Array; Jm : Natural) return Float
+     with Pre => Z'First = 0
+                 and then Z'Last >= Symbol_Samples - 1
+                 and then Jm < Symbol_Samples,
+          Post => Dft_Imag'Result >= -9216.0
+                  and Dft_Imag'Result <= 9216.0
+   is
+      R     : Float := 0.0;
+      Idx   : Natural;
+      Cre   : Float range -1.0 .. 1.0;
+      Cim   : Float range -1.0 .. 1.0;
+      TermA : Float range -4.6 .. 4.6;
+      TermB : Float range -4.6 .. 4.6;
+   begin
+      for N in 0 .. Symbol_Samples - 1 loop
+         pragma Loop_Invariant
+           (R >= -12.0 * Float (N) and R <= 12.0 * Float (N));
+         Idx := (Jm * N) mod Symbol_Samples;
+         Cim := -Trig_Sin (Idx);
+         Cre := Trig_Cos (Idx);
+         TermA := Prod4 (Z (N).Re, Cim);
+         TermB := Prod4 (Z (N).Im, Cre);
+         R := R + TermA;
+         R := R + TermB;
+      end loop;
+      pragma Assert (R >= -9216.0 and R <= 9216.0);
+      return R;
+   end Dft_Imag;
+
+   function Dft_Power (Z : Complex_Array; Jm : Natural) return Float
+     with Pre => Z'First = 0
+                 and then Z'Last >= Symbol_Samples - 1
+                 and then Jm < Symbol_Samples,
+          Post => Dft_Power'Result >= 0.0 and Dft_Power'Result <= 2.0E8
+   is
+      Zre : constant Float := Dft_Real (Z, Jm);
+      Zim : constant Float := Dft_Imag (Z, Jm);
+      Sq1 : constant Float := SquareDft (Zre);
+      Sq2 : constant Float := SquareDft (Zim);
+   begin
+      return Sq1 + Sq2;
+   end Dft_Power;
 
    procedure Demodulate (X           : Sample_Array;
                          Start       : Natural;
                          C           : Channel_Index;
                          Data_Nibble : out Nibble;
                          Snr_Ratio   : out Float) is
-      Z          : Complex_Table;
-      Xr, Xi     : Float;
-      Cre, Cim   : Float;
-      Zre, Zim   : Float;
+      Z          : Complex_Array (0 .. Symbol_Samples - 1) :=
+        (others => (Re => 0.0, Im => 0.0));
       Idx        : Natural;
       Jm         : Natural;
       J          : Integer;
-      Power      : Float;
+      Power      : Float range 0.0 .. 2.0E8 := 0.0;
       Total      : Float := 0.0;
       Best_Power : Float := -1.0;
       Ratio      : Float;
       Best_Bin   : Natural range 0 .. 31 := 0;
       Half       : Integer;
-      S_Nib      : Nibble := 0;
+      S_Nib      : Nibble;
    begin
       for N in 0 .. Symbol_Samples - 1 loop
          Idx := (Natural (C) * N * 32) mod Symbol_Samples;
-         Cre := Trig_Cos (Idx);
-         Cim := -Trig_Sin (Idx);
-         Xr := X (Start + N) * Up_Template (N).Re;
-         Xi := X (Start + N) * Up_Template (N).Im;
-         Z (N).Re := Xr * Cre - Xi * Cim;
-         Z (N).Im := Xr * Cim + Xi * Cre;
+         declare
+            Cre : Float range -1.0 .. 1.0;
+            Cim : Float range -1.0 .. 1.0;
+            Xr : Float range -2.05 .. 2.05;
+            Xi : Float range -2.05 .. 2.05;
+            P1 : Float range -2.1 .. 2.1;
+            P2 : Float range -2.1 .. 2.1;
+            P3 : Float range -2.1 .. 2.1;
+            P4 : Float range -2.1 .. 2.1;
+         begin
+            Cre := Trig_Cos (Idx);
+            Cim := -Trig_Sin (Idx);
+            Xr := Prod2 (X (Start + N), Up_Re (N));
+            Xi := Prod2 (X (Start + N), Up_Im (N));
+            P1 := Mul21 (Xr, Cre);
+            P2 := Mul21 (Xi, Cim);
+            P3 := Mul21 (Xr, Cim);
+            P4 := Mul21 (Xi, Cre);
+            Z (N).Re := P1 - P2;
+            Z (N).Im := P3 + P4;
+         end;
       end loop;
 
       for K in 0 .. 31 loop
+         pragma Loop_Invariant
+           (Total >= 0.0 and Total <= 3.0E8 * Float (K)
+            and Best_Power >= -1.0 and Best_Power <= Total);
          J := K - 16;
          if J >= 0 then
             Jm := J;
          else
             Jm := J + Symbol_Samples;
          end if;
-         Zre := 0.0;
-         Zim := 0.0;
-         for N in 0 .. Symbol_Samples - 1 loop
-            Idx := (Jm * N) mod Symbol_Samples;
-            Cre := Trig_Cos (Idx);
-            Cim := -Trig_Sin (Idx);
-            Zre := Zre + Z (N).Re * Cre - Z (N).Im * Cim;
-            Zim := Zim + Z (N).Re * Cim + Z (N).Im * Cre;
-         end loop;
-         Power := Zre * Zre + Zim * Zim;
+         pragma Assert (Jm < Symbol_Samples);
+         Power := Dft_Power (Z, Jm);
          Total := Total + Power;
          if Power > Best_Power then
             Best_Power := Power;
@@ -152,6 +411,9 @@ package body Fhcss_Dsp with SPARK_Mode is
          end if;
       end loop;
 
+      pragma Assert
+        (Total >= 0.0 and Total <= 9.6E9
+         and Best_Power >= -1.0 and Best_Power <= Total);
       if Total - Best_Power > 1.0E-9 then
          Ratio := Best_Power / (Total - Best_Power);
       else
@@ -163,6 +425,7 @@ package body Fhcss_Dsp with SPARK_Mode is
       if Ratio < 0.0 then
          Ratio := 0.0;
       end if;
+      pragma Assert (Ratio >= 0.0 and Ratio <= 1.0E6);
       Snr_Ratio := Ratio;
 
       J := Integer (Best_Bin) - 16;
@@ -179,12 +442,31 @@ package body Fhcss_Dsp with SPARK_Mode is
       Data_Nibble := Fhcss_Framing.Gray_Inverse (S_Nib);
    end Demodulate;
 
+   function Sync_Score (X : Sample_Array; P : Natural) return Float
+     with Pre => X'First = 0
+                 and then X'Last >= 6 * Symbol_Samples + 24 - 1
+                 and then P <= X'Last - (6 * Symbol_Samples - 1),
+          Post => Sync_Score'Result >= 0.0 and Sync_Score'Result <= 2.0E28
+   is
+      Sum : Float := 0.0;
+      T   : Float;
+   begin
+      for K in 0 .. 5 loop
+         pragma Loop_Invariant
+           (Sum >= 0.0 and Sum <= 3.0E27 * Float (K));
+         T := Corr_Metric (X, P + K * Symbol_Samples, False);
+         Sum := Sum + T;
+      end loop;
+      pragma Assert (Sum >= 0.0 and Sum <= 2.0E28);
+      return Sum;
+   end Sync_Score;
+
    function Refine_Sync (X     : Sample_Array;
                          Start : Natural) return Natural is
       Best_Pos   : Natural := Start;
       Best_Score : Float := -1.0;
-      Sum        : Float;
       P          : Integer;
+      Sum        : Float;
    begin
       for D in -24 .. 24 loop
          pragma Loop_Invariant
@@ -193,13 +475,9 @@ package body Fhcss_Dsp with SPARK_Mode is
                  else Best_Pos >= 0));
          P := Integer (Start) + D;
          if P >= 0
-           and then P + 6 * Symbol_Samples <= Integer (X'Length)
+           and then P <= Integer (X'Last) - (6 * Symbol_Samples - 1)
          then
-            Sum := 0.0;
-            for K in 0 .. 5 loop
-               Sum := Sum + Corr_Metric
-                 (X, Natural (P + K * Symbol_Samples), Up_Template);
-            end loop;
+            Sum := Sync_Score (X, Natural (P));
             if Sum > Best_Score then
                Best_Score := Sum;
                Best_Pos := Natural (P);

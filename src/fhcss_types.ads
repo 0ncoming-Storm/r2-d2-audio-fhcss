@@ -24,6 +24,8 @@ package Fhcss_Types with SPARK_Mode is
    Two_Pi              : constant := 6.283185307179586;
 
    subtype Unit_Float is Float range -1.0 .. 1.0;
+   subtype Sample is Float range -2.0 .. 2.0;
+   subtype Complex_Component is Float range -4.5 .. 4.5;
 
    subtype Channel_Index is Natural range 0 .. Channel_Count - 1;
    subtype Symbol_Value is Natural range 0 .. Symbol_Alphabet - 1;
@@ -35,11 +37,11 @@ package Fhcss_Types with SPARK_Mode is
    subtype Frame_Count is Natural range 21 .. Max_Frame_Symbols;
 
    type Complex is record
-      Re : Float;
-      Im : Float;
+      Re : Complex_Component;
+      Im : Complex_Component;
    end record;
 
-   type Sample_Array is array (Natural range <>) of Float;
+   type Sample_Array is array (Natural range <>) of Sample;
    type Byte_Array is array (Natural range <>) of Byte;
    type Nibble_Array is array (Natural range <>) of Nibble;
    type Complex_Array is array (Natural range <>) of Complex;

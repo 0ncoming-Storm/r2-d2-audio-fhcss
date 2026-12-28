@@ -125,13 +125,17 @@ package body Fhcss_Framing with SPARK_Mode is
       for Sym in 0 .. N_Syms - 1 loop
          declare
             B0 : constant Nibble :=
-              (if 4 * Sym + 0 < N_Bits then Bits (4 * Sym + 0) else 0);
+              (if 4 * Sym + 0 < N_Bits and then Bits (4 * Sym + 0) = 1
+               then 1 else 0);
             B1 : constant Nibble :=
-              (if 4 * Sym + 1 < N_Bits then Bits (4 * Sym + 1) else 0);
+              (if 4 * Sym + 1 < N_Bits and then Bits (4 * Sym + 1) = 1
+               then 1 else 0);
             B2 : constant Nibble :=
-              (if 4 * Sym + 2 < N_Bits then Bits (4 * Sym + 2) else 0);
+              (if 4 * Sym + 2 < N_Bits and then Bits (4 * Sym + 2) = 1
+               then 1 else 0);
             B3 : constant Nibble :=
-              (if 4 * Sym + 3 < N_Bits then Bits (4 * Sym + 3) else 0);
+              (if 4 * Sym + 3 < N_Bits and then Bits (4 * Sym + 3) = 1
+               then 1 else 0);
             V  : constant Nibble := B0 * 8 + B1 * 4 + B2 * 2 + B3;
          begin
             Next (H, Ch);
@@ -176,7 +180,9 @@ package body Fhcss_Framing with SPARK_Mode is
       Calc_Crc : Word16;
       Exp_Crc  : Word16;
    begin
+      Payload := (others => 0);
       for J in 0 .. Length + 1 loop
+         pragma Loop_Invariant (Total_Corr <= 2 * J);
          Code := 0;
          for K in 0 .. 6 loop
             declare
@@ -219,6 +225,7 @@ package body Fhcss_Framing with SPARK_Mode is
       end if;
       Exp_Crc := Word16 (Buf (Length)) * 256 + Word16 (Buf (Length + 1));
 
+      pragma Assert (Total_Corr <= 2 * (Length + 2));
       Payload_Len := Length;
       Corrected := Total_Corr;
       Valid := Calc_Crc = Exp_Crc;

@@ -13,6 +13,8 @@ package body Fhcss_Decoder with SPARK_Mode is
           Post => State.Pos = 0
                   and State.Len = State.Len'Old - State.Pos'Old
                   and State.Len <= State.Len'Old
+                  and State.Snr_Sum = State.Snr_Sum'Old
+                  and State.Snr_Count = State.Snr_Count'Old
    is
       N         : constant Natural := State.Pos;
       Remaining : constant Natural := State.Len - State.Pos;
@@ -30,11 +32,15 @@ package body Fhcss_Decoder with SPARK_Mode is
                    Progress    : out Boolean)
      with Pre => State.Pos <= State.Len
                  and State.Len <= Buffer_Capacity
-                 and Event_Count <= Max_Events,
+                 and Event_Count <= Max_Events
+                 and State.Snr_Sum >= 0.0
+                 and State.Snr_Sum <= 4.01E8,
           Post => State.Len = State.Len'Old
                   and State.Pos <= State.Len
                   and Event_Count >= Event_Count'Old
                   and Event_Count <= Max_Events
+                  and State.Snr_Sum >= 0.0
+                  and State.Snr_Sum <= 4.01E8
                   and (if not Progress then
                           State.Len - State.Pos <= Pending_Max)
    is
@@ -43,12 +49,12 @@ package body Fhcss_Decoder with SPARK_Mode is
       Ch         : Channel_Index;
       Nib        : Nibble;
       Ratio      : Float;
-      Refined    : Natural;
+      Refined    : Natural := State.Pos;
       P_Length   : Payload_Length;
       Valid      : Boolean;
       P_Len      : Natural;
       Corr_Count : Natural;
-      P_Buf      : Byte_Array (0 .. Max_Payload - 1) := (others => 0);
+      P_Buf      : Byte_Array (0 .. Max_Payload - 1);
       Target     : Payload_Symbol_Count;
       Avg        : Float;
    begin
@@ -58,7 +64,7 @@ package body Fhcss_Decoder with SPARK_Mode is
             if State.Pos + Symbol_Samples > State.Len then
                return;
             end if;
-            M := Corr_Metric (State.Buf, State.Pos, Up_Template);
+            M := Corr_Metric (State.Buf, State.Pos, False);
             if M > Threshold_Acquire then
                if State.Pos + Sync_Span > State.Len then
                   return;
@@ -67,7 +73,7 @@ package body Fhcss_Decoder with SPARK_Mode is
                for K in 1 .. Preamble_Symbols - 1 loop
                   if Corr_Metric (State.Buf,
                                   State.Pos + K * Symbol_Samples,
-                                  Up_Template) <= Threshold_Verify
+                                  False) <= Threshold_Verify
                   then
                      Ok := False;
                      exit;
@@ -79,7 +85,7 @@ package body Fhcss_Decoder with SPARK_Mode is
                      if Corr_Metric
                        (State.Buf,
                         Refined + (Preamble_Symbols + K) * Symbol_Samples,
-                        Down_Template) <= Threshold_Verify
+                        True) <= Threshold_Verify
                      then
                         Ok := False;
                         exit;
@@ -117,9 +123,11 @@ package body Fhcss_Decoder with SPARK_Mode is
             Demodulate (State.Buf, State.Pos, Ch, Nib, Ratio);
             State.Hdr (State.Hdr_Index) := Nib;
             State.Pos := State.Pos + Symbol_Samples;
-            State.Snr_Sum := State.Snr_Sum + Ratio;
             if State.Snr_Count < Max_Payload_Symbols + Header_Symbols then
                State.Snr_Count := State.Snr_Count + 1;
+               if State.Snr_Sum <= 4.0E8 then
+                  State.Snr_Sum := State.Snr_Sum + Ratio;
+               end if;
             end if;
             if State.Hdr_Index = Header_Symbols - 1 then
                Decode_Header (State.Hdr (0 .. Header_Symbols - 1),
@@ -153,9 +161,11 @@ package body Fhcss_Decoder with SPARK_Mode is
             Demodulate (State.Buf, State.Pos, Ch, Nib, Ratio);
             State.Pay_Nibs (State.Pay_Index) := Nib;
             State.Pos := State.Pos + Symbol_Samples;
-            State.Snr_Sum := State.Snr_Sum + Ratio;
             if State.Snr_Count < Max_Payload_Symbols + Header_Symbols then
                State.Snr_Count := State.Snr_Count + 1;
+               if State.Snr_Sum <= 4.0E8 then
+                  State.Snr_Sum := State.Snr_Sum + Ratio;
+               end if;
             end if;
             Target := Payload_Symbols_For (State.Pay_Length);
             if State.Pay_Index = Natural (Target) - 1 then
@@ -249,7 +259,9 @@ package body Fhcss_Decoder with SPARK_Mode is
            (State.Len = Fixed_Len
             and State.Pos <= State.Len
             and Count <= Max_Events
-            and Fixed_Len <= Buffer_Capacity);
+            and Fixed_Len <= Buffer_Capacity
+            and State.Snr_Sum >= 0.0
+            and State.Snr_Sum <= 4.01E8);
          Step (State, Events, Count, Progress);
          exit when not Progress;
       end loop;

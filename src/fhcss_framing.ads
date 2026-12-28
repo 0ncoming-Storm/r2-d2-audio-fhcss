@@ -28,8 +28,11 @@ package Fhcss_Framing with SPARK_Mode is
                              Corrected : out Natural;
                              Valid     : out Boolean)
      with Pre => Symbols'First = 0
-                 and 4 * Symbols'Length >= 14 * (Length + 2)
-                 and Payload'First = 0
-                 and Payload'Length >= Length,
+                 and then Symbols'Last <= Max_Payload_Symbols
+                 and then Symbols'Length >= 1
+                 and then 4 * Symbols'Length >= 14 * (Length + 2)
+                 and then Payload'First = 0
+                 and then Payload'Last <= Max_Payload - 1
+                 and then Payload'Length >= Length,
           Post => Payload_Len = Length;
 end Fhcss_Framing;
