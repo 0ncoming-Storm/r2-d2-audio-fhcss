@@ -101,6 +101,27 @@ def mix_noise_and_echo(
         w.writeframes(out.tobytes())
 
 
+def zero_symbols(src: Path, dst: Path, sym_start: int, sym_count: int) -> None:
+    """Zero a range of 768-sample symbols in a 48 kHz mono WAV."""
+    with wave.open(str(src), "rb") as w:
+        frames = w.readframes(w.getnframes())
+    samples = array.array("h")
+    samples.frombytes(frames)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    start = sym_start * 768
+    end = min(len(samples), (sym_start + sym_count) * 768)
+    for i in range(start, end):
+        samples[i] = 0
+    if sys.byteorder == "big":
+        samples.byteswap()
+    with wave.open(str(dst), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(samples.tobytes())
+
+
 def test_loopback_noise_and_echo(tmp_path: Path) -> None:
     tx_wav = tmp_path / "tx.wav"
     rx_wav = tmp_path / "rx.wav"
@@ -131,6 +152,42 @@ def test_loopback_noise_and_echo(tmp_path: Path) -> None:
     assert rx_events[0].get("fec_corrected", 0) >= 0
     assert any(
         ev.get("type") == "status" and ev.get("msg") == "PREAMBLE LOCKED"
+        for ev in events
+    )
+
+
+def test_rs_corrects_symbol_errors(tmp_path: Path) -> None:
+    tx_wav = tmp_path / "rs_tx.wav"
+    rx_wav = tmp_path / "rs_rx.wav"
+    text = "Reed Solomon Test"
+    tx = run_modem("--tx-text", text, "--out-wav", str(tx_wav), "--json")
+    assert tx.returncode == 0, tx.stderr
+
+    # Frame symbols: 8 preamble + 2 SFD + 4 header = 14, then 2 symbols/byte.
+    zero_symbols(tx_wav, rx_wav, 14 + 2 * 5, 2)
+    rx = run_modem("--rx-wav", str(rx_wav), "--json")
+    assert rx.returncode == 0, rx.stderr
+    events = parse_events(rx.stdout)
+    rx_events = [ev for ev in events if ev.get("type") == "rx"]
+    assert rx_events, f"no rx event; events={events}"
+    assert rx_events[0]["payload"] == text
+    assert 1 <= rx_events[0]["fec_corrected"] <= 16
+
+
+def test_rs_rejects_too_many_errors(tmp_path: Path) -> None:
+    tx_wav = tmp_path / "rs_bad_tx.wav"
+    rx_wav = tmp_path / "rs_bad_rx.wav"
+    tx = run_modem("--tx-text", PAYLOAD, "--out-wav", str(tx_wav), "--json")
+    assert tx.returncode == 0, tx.stderr
+
+    # Zero 40 payload symbols: 20 byte errors, beyond the RS limit of 16.
+    zero_symbols(tx_wav, rx_wav, 14, 40)
+    rx = run_modem("--rx-wav", str(rx_wav), "--json")
+    assert rx.returncode == 0, rx.stderr
+    events = parse_events(rx.stdout)
+    assert not any(ev.get("type") == "rx" for ev in events)
+    assert any(
+        ev.get("type") == "status" and ev.get("msg") == "payload CRC error"
         for ev in events
     )
 
