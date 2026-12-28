@@ -1,20 +1,21 @@
 FH-CSS Acoustic Modem SPARK Proof Summary
 ===========================================
-Date: 2026-12-28T05:04:55Z
+Date: 2026-12-28T05:17:01Z
 Project: fhcss_modem (Alire crate, Ada 2022 + C table/GF helpers)
 Command: alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
 
 Result: Success: all checks proved (549 checks).
 
 Frequency plan: 5 channels of 1 kHz each from 625 Hz to 5625 Hz.
-Preamble: 32 up-chirps plus 2 down-chirps; lock requires at least 24 of 32
+Modulation: 16-ary chirp symbols, 32 ms each (1536 samples at 48 kHz), 125 bit/s raw.
+Preamble: 32 up-chirps (1024 ms) plus 2 down-chirps; lock requires at least 24 of 32
 preamble chirps to pass verification before the SFD check.
 FEC: shortened Reed-Solomon over GF(256), 32 parity bytes (up to 16 byte errors), CRC16 outer check.
 
 Full log tail:
  warning: initialization of "Power" has no effect
 --> fhcss_dsp.adb:361:07
-  361 |          Power      : Float range 0.0 .. 2.0E8 := 0.0;
+  361 |          Power      : Float range 0.0 .. 8.0E8 := 0.0;
       |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
  info: cannot unroll loop (too many loop iterations) [info-unrolling-inlining]

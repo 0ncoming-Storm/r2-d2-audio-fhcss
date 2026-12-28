@@ -3,9 +3,9 @@ with Fhcss_Types; use Fhcss_Types;
 with Fhcss_Lfsr; use Fhcss_Lfsr;
 
 package Fhcss_Decoder with SPARK_Mode is
-   Buffer_Capacity : constant := 32768;
    Feed_Chunk_Max  : constant := 4800;
-   Pending_Max     : constant := Buffer_Capacity - Feed_Chunk_Max;
+   Pending_Max     : constant := 60000;
+   Buffer_Capacity : constant := Pending_Max + Feed_Chunk_Max;
    Sync_Span       : constant := Sync_Symbols * Symbol_Samples + 24;
    Max_Events      : constant := 8;
    Threshold_Acquire : constant := 0.10;

@@ -25,6 +25,7 @@ PREAMBLE_SYMBOLS = 32
 SFD_SYMBOLS = 2
 HEADER_SYMBOLS = 4
 PAYLOAD_SYMBOL_START = PREAMBLE_SYMBOLS + SFD_SYMBOLS + HEADER_SYMBOLS
+SYMBOL_SAMPLES = 1536
 
 
 def modem_bin() -> str:
@@ -106,15 +107,15 @@ def mix_noise_and_echo(
 
 
 def zero_symbols(src: Path, dst: Path, sym_start: int, sym_count: int) -> None:
-    """Zero a range of 768-sample symbols in a 48 kHz mono WAV."""
+    """Zero a range of 1536-sample symbols in a 48 kHz mono WAV."""
     with wave.open(str(src), "rb") as w:
         frames = w.readframes(w.getnframes())
     samples = array.array("h")
     samples.frombytes(frames)
     if sys.byteorder == "big":
         samples.byteswap()
-    start = sym_start * 768
-    end = min(len(samples), (sym_start + sym_count) * 768)
+    start = sym_start * SYMBOL_SAMPLES
+    end = min(len(samples), (sym_start + sym_count) * SYMBOL_SAMPLES)
     for i in range(start, end):
         samples[i] = 0
     if sys.byteorder == "big":

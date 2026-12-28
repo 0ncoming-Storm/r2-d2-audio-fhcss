@@ -44,8 +44,8 @@ package body Fhcss_Dsp with SPARK_Mode is
         Float (Base_Frequency) + Float (Bandwidth) * Float (C);
       Fs : constant Float range 0.0 .. 1875.0 :=
         Float (Bandwidth) / Float (Symbol_Alphabet) * Float (S);
-      Tw : constant Float range 0.0 .. 0.016 :=
-        0.016 * (1.0 - Float (S) / Float (Symbol_Alphabet));
+      Tw : constant Float range 0.0 .. 0.032 :=
+        0.032 * (1.0 - Float (S) / Float (Symbol_Alphabet));
       B  : constant Float := Float (Bandwidth);
       Mu : constant Float :=
         Float (Bandwidth * Sample_Rate) / Float (Symbol_Samples);
@@ -64,12 +64,12 @@ package body Fhcss_Dsp with SPARK_Mode is
    begin
       for N in 0 .. Symbol_Samples - 1 loop
          pragma Loop_Invariant
-           (T >= 0.0 and T <= 0.016
-            and T2 >= 0.0 and T2 <= 0.0003);
+           (T >= 0.0 and T <= 0.032
+            and T2 >= 0.0 and T2 <= 0.0011);
          T := Float (N) / Float (Sample_Rate);
-         pragma Assert (T >= 0.0 and T <= 0.016);
+         pragma Assert (T >= 0.0 and T <= 0.032);
          T2 := T * T;
-         pragma Assert (T2 >= 0.0 and T2 <= 0.0003);
+         pragma Assert (T2 >= 0.0 and T2 <= 0.0011);
          FbT := Fb * T;
          BT := B * T;
          HalfMuT2 := 0.5 * Mu * T2;
@@ -173,8 +173,8 @@ package body Fhcss_Dsp with SPARK_Mode is
      with Pre => X'First = 0
                  and then X'Last >= Symbol_Samples - 1
                  and then Start <= X'Last - (Symbol_Samples - 1),
-          Post => Corr_Real'Result >= -3072.0
-                  and Corr_Real'Result <= 3072.0
+          Post => Corr_Real'Result >= -6144.0
+                  and Corr_Real'Result <= 6144.0
    is
       R    : Float := 0.0;
       Term : Float range -2.2 .. 2.2;
@@ -185,7 +185,7 @@ package body Fhcss_Dsp with SPARK_Mode is
          Term := Prod2 (X (Start + N), Template_Re (Down, N));
          R := R + Term;
       end loop;
-      pragma Assert (R >= -3072.0 and R <= 3072.0);
+      pragma Assert (R >= -6144.0 and R <= 6144.0);
       return R;
    end Corr_Real;
 
@@ -195,8 +195,8 @@ package body Fhcss_Dsp with SPARK_Mode is
      with Pre => X'First = 0
                  and then X'Last >= Symbol_Samples - 1
                  and then Start <= X'Last - (Symbol_Samples - 1),
-          Post => Corr_Imag'Result >= -3072.0
-                  and Corr_Imag'Result <= 3072.0
+          Post => Corr_Imag'Result >= -6144.0
+                  and Corr_Imag'Result <= 6144.0
    is
       R    : Float := 0.0;
       Term : Float range -2.2 .. 2.2;
@@ -207,7 +207,7 @@ package body Fhcss_Dsp with SPARK_Mode is
          Term := Prod2 (X (Start + N), Template_Im (Down, N));
          R := R + Term;
       end loop;
-      pragma Assert (R >= -3072.0 and R <= 3072.0);
+      pragma Assert (R >= -6144.0 and R <= 6144.0);
       return R;
    end Corr_Imag;
 
@@ -216,7 +216,7 @@ package body Fhcss_Dsp with SPARK_Mode is
                  and then X'Last >= Symbol_Samples - 1
                  and then Start <= X'Last - (Symbol_Samples - 1),
           Post => Corr_Energy'Result >= 0.0
-                  and Corr_Energy'Result <= 6144.0
+                  and Corr_Energy'Result <= 12288.0
    is
       E   : Float := 0.0;
       V   : Float range -2.05 .. 2.05;
@@ -228,7 +228,7 @@ package body Fhcss_Dsp with SPARK_Mode is
          VSq := SquareBounded (V);
          E := E + VSq;
       end loop;
-      pragma Assert (E >= 0.0 and E <= 6144.0);
+      pragma Assert (E >= 0.0 and E <= 12288.0);
       return E;
    end Corr_Energy;
 
@@ -247,7 +247,7 @@ package body Fhcss_Dsp with SPARK_Mode is
       declare
          Num : constant Float := Re * Re + Im * Im;
       begin
-         pragma Assert (Num >= 0.0 and Num <= 2.0E7);
+         pragma Assert (Num >= 0.0 and Num <= 8.0E7);
          if Num <= 0.0 then
             return 0.0;
          end if;
@@ -266,9 +266,9 @@ package body Fhcss_Dsp with SPARK_Mode is
    end Prod4;
 
    function SquareDft (V : Float) return Float
-     with Pre => V >= -9216.0 and V <= 9216.0,
+     with Pre => V >= -18432.0 and V <= 18432.0,
           Post => SquareDft'Result >= 0.0
-                  and SquareDft'Result <= 9.0E7
+                  and SquareDft'Result <= 4.0E8
    is
       R : Float;
    begin
@@ -280,8 +280,8 @@ package body Fhcss_Dsp with SPARK_Mode is
      with Pre => Z'First = 0
                  and then Z'Last >= Symbol_Samples - 1
                  and then Jm < Symbol_Samples,
-          Post => Dft_Real'Result >= -9216.0
-                  and Dft_Real'Result <= 9216.0
+          Post => Dft_Real'Result >= -18432.0
+                  and Dft_Real'Result <= 18432.0
    is
       R     : Float := 0.0;
       Idx   : Natural;
@@ -301,7 +301,7 @@ package body Fhcss_Dsp with SPARK_Mode is
          R := R + TermA;
          R := R + TermB;
       end loop;
-      pragma Assert (R >= -9216.0 and R <= 9216.0);
+      pragma Assert (R >= -18432.0 and R <= 18432.0);
       return R;
    end Dft_Real;
 
@@ -309,8 +309,8 @@ package body Fhcss_Dsp with SPARK_Mode is
      with Pre => Z'First = 0
                  and then Z'Last >= Symbol_Samples - 1
                  and then Jm < Symbol_Samples,
-          Post => Dft_Imag'Result >= -9216.0
-                  and Dft_Imag'Result <= 9216.0
+          Post => Dft_Imag'Result >= -18432.0
+                  and Dft_Imag'Result <= 18432.0
    is
       R     : Float := 0.0;
       Idx   : Natural;
@@ -330,7 +330,7 @@ package body Fhcss_Dsp with SPARK_Mode is
          R := R + TermA;
          R := R + TermB;
       end loop;
-      pragma Assert (R >= -9216.0 and R <= 9216.0);
+      pragma Assert (R >= -18432.0 and R <= 18432.0);
       return R;
    end Dft_Imag;
 
@@ -338,7 +338,7 @@ package body Fhcss_Dsp with SPARK_Mode is
      with Pre => Z'First = 0
                  and then Z'Last >= Symbol_Samples - 1
                  and then Jm < Symbol_Samples,
-          Post => Dft_Power'Result >= 0.0 and Dft_Power'Result <= 2.0E8
+          Post => Dft_Power'Result >= 0.0 and Dft_Power'Result <= 8.0E8
    is
       Zre : constant Float := Dft_Real (Z, Jm);
       Zim : constant Float := Dft_Imag (Z, Jm);
@@ -358,7 +358,7 @@ package body Fhcss_Dsp with SPARK_Mode is
       Idx        : Natural;
       Jm         : Natural;
       J          : Integer;
-      Power      : Float range 0.0 .. 2.0E8 := 0.0;
+      Power      : Float range 0.0 .. 8.0E8 := 0.0;
       Total      : Float := 0.0;
       Best_Power : Float := -1.0;
       Ratio      : Float;
@@ -392,7 +392,7 @@ package body Fhcss_Dsp with SPARK_Mode is
 
       for K in 0 .. Band_Bins - 1 loop
          pragma Loop_Invariant
-           (Total >= 0.0 and Total <= 3.0E8 * Float (K)
+           (Total >= 0.0 and Total <= 8.1E8 * Float (K)
             and Best_Power >= -1.0 and Best_Power <= Total);
          J := K - Half_Bins;
          if J >= 0 then
@@ -410,7 +410,7 @@ package body Fhcss_Dsp with SPARK_Mode is
       end loop;
 
       pragma Assert
-        (Total >= 0.0 and Total <= 9.6E9
+        (Total >= 0.0 and Total <= 3.0E10
          and Best_Power >= -1.0 and Best_Power <= Total);
       if Total - Best_Power > 1.0E-9 then
          Ratio := Best_Power / (Total - Best_Power);

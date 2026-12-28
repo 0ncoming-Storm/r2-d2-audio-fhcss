@@ -25,7 +25,11 @@ Frequency plan: 5 channels of 1 kHz each from 625 Hz to 5625 Hz
 (625–1625, 1625–2625, 2625–3625, 3625–4625, 4625–5625 Hz). The preamble
 and sync use channel 0.
 
-Preamble: 32 up-chirps (512 ms) followed by 2 down-chirps for sync. The lock
+Modulation: 16-ary chirp symbols, 32 ms each (1536 samples at 48 kHz), which
+gives 125 bit/s raw bit rate. Slower symbols add energy per chirp for better
+reception over speakers and microphones.
+
+Preamble: 32 up-chirps (1024 ms) followed by 2 down-chirps for sync. The lock
 detector accepts at least 24 of the 32 preamble chirps before checking the
 sync word.
 

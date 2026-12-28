@@ -7,8 +7,8 @@ package Fhcss_Types with SPARK_Mode is
    Base_Frequency      : constant := 625;
    Channel_Count       : constant := 5;
    Symbol_Alphabet     : constant := 16;
-   Symbol_Samples      : constant := 768;
-   Symbol_Duration_Ms  : constant := 16;
+   Symbol_Samples      : constant := 1536;
+   Symbol_Duration_Ms  : constant := 32;
    Preamble_Symbols    : constant := 32;
    Sfd_Symbols         : constant := 2;
    Header_Symbols      : constant := 4;
