@@ -36,7 +36,9 @@ SFD_SYMBOLS = 2
 HEADER_SYMBOLS = 4
 RS_PARITY = 32
 SYMBOL_MS = 16
-BAND_COUNT = 8
+BAND_COUNT = 5
+BAND_BASE_HZ = 625
+BAND_WIDTH_HZ = 1000
 METER_WIDTH = 24
 METER_MIN_DB = -90.0
 
@@ -107,9 +109,9 @@ def normalize_seed(text: str) -> str:
 
 
 def band_label(index: int) -> str:
-    lo = 2 + 2 * index
-    hi = lo + 2
-    return f"{lo:2d}-{hi:2d} kHz"
+    lo = BAND_BASE_HZ + BAND_WIDTH_HZ * index
+    hi = lo + BAND_WIDTH_HZ
+    return f"{lo:4d}-{hi:4d} Hz"
 
 
 def _number(event: dict, key: str) -> Optional[float]:
@@ -166,7 +168,7 @@ class DroidChatApp(App[None]):
     #status-label { width: 1fr; content-align: right middle; color: #8ee68e; }
     #info { height: 2; padding: 0 1; color: #9fb0c0; background: #12181e; }
     #spectrum {
-        height: 12; border: round #2c3e50; padding: 0 1; margin: 0 1;
+        height: 9; border: round #2c3e50; padding: 0 1; margin: 0 1;
     }
     #levels-title { height: 1; color: #7fd1ff; text-style: bold; }
     .level-row { height: 1; }
@@ -222,7 +224,7 @@ class DroidChatApp(App[None]):
         yield Static("", id="info")
         with Vertical(id="spectrum"):
             yield Static(
-                "INPUT BANDS — 2 to 18 kHz, dBFS RMS, 32 DFT bins per band",
+                "INPUT BANDS — 625 to 5625 Hz, dBFS RMS, 16 DFT bins per band",
                 id="levels-title",
             )
             for index in range(BAND_COUNT):

@@ -3,9 +3,9 @@ with Interfaces; use Interfaces;
 
 package Fhcss_Types with SPARK_Mode is
    Sample_Rate         : constant := 48_000;
-   Bandwidth           : constant := 2_000;
-   Base_Frequency      : constant := 2_000;
-   Channel_Count       : constant := 8;
+   Bandwidth           : constant := 1_000;
+   Base_Frequency      : constant := 625;
+   Channel_Count       : constant := 5;
    Symbol_Alphabet     : constant := 16;
    Symbol_Samples      : constant := 768;
    Symbol_Duration_Ms  : constant := 16;

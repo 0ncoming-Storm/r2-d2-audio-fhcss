@@ -7,7 +7,7 @@ package body Fhcss_Levels with SPARK_Mode => Off is
 
    N              : constant := Symbol_Samples;
    First_Bin      : constant := Base_Frequency * N / Sample_Rate;
-   --  2000 Hz / 62.5 Hz bin spacing = 32 DFT bins per 2 kHz band.
+   --  1000 Hz / 62.5 Hz bin spacing = 16 DFT bins per 1 kHz band.
    Band_Bin_Count : constant := (Bandwidth * N) / Sample_Rate;
 
    type Win_Array is array (0 .. N - 1) of Long_Float;

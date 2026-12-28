@@ -4,6 +4,10 @@ with Fhcss_Tables;
 package body Fhcss_Dsp with SPARK_Mode is
    use Fhcss_Tables;
 
+   Band_Bins : constant := (Bandwidth * Symbol_Samples) / Sample_Rate;
+   Sub_Bins  : constant := Band_Bins / Symbol_Alphabet;
+   Half_Bins : constant := Band_Bins / 2;
+
    function C_Sin (X : Float) return Unit_Float is
       R : constant Long_Float := C_Sin_D (Long_Float (X));
    begin
@@ -36,14 +40,12 @@ package body Fhcss_Dsp with SPARK_Mode is
                                 Down   : Boolean;
                                 Buf    : in out Sample_Array;
                                 Offset : Natural) is
-      Fb : constant Float range 2000.0 .. 16000.0 :=
+      Fb : constant Float range 0.0 .. 20000.0 :=
         Float (Base_Frequency) + Float (Bandwidth) * Float (C);
       Fs : constant Float range 0.0 .. 1875.0 :=
-        Float (Bandwidth / Symbol_Alphabet) * Float (S);
+        Float (Bandwidth) / Float (Symbol_Alphabet) * Float (S);
       Tw : constant Float range 0.0 .. 0.016 :=
         0.016 * (1.0 - Float (S) / Float (Symbol_Alphabet));
-      Chan : constant Float range 0.0 .. 14000.0 :=
-        Float (Base_Frequency * C);
       B  : constant Float := Float (Bandwidth);
       Mu : constant Float :=
         Float (Bandwidth * Sample_Rate) / Float (Symbol_Samples);
@@ -53,11 +55,10 @@ package body Fhcss_Dsp with SPARK_Mode is
       FsT    : Float range 0.0 .. 40.0 := 0.0;
       BT     : Float range 0.0 .. 40.0 := 0.0;
       BTw    : Float range 0.0 .. 40.0 := 0.0;
-      ChanT  : Float range 0.0 .. 240.0 := 0.0;
       HalfMuT2 : Float range 0.0 .. 20.0 := 0.0;
       S1     : Float range 0.0 .. 350.0 := 0.0;
       S2     : Float range 0.0 .. 400.0 := 0.0;
-      S3     : Float range 0.0 .. 450.0 := 0.0;
+      S3     : Float range -450.0 .. 450.0 := 0.0;
       Cycles : Float range -500.0 .. 500.0 := 0.0;
       Angle  : Float;
    begin
@@ -70,20 +71,18 @@ package body Fhcss_Dsp with SPARK_Mode is
          T2 := T * T;
          pragma Assert (T2 >= 0.0 and T2 <= 0.0003);
          FbT := Fb * T;
+         BT := B * T;
          HalfMuT2 := 0.5 * Mu * T2;
          if Down then
-            BT := B * T;
             S1 := FbT + BT;
             Cycles := S1 - HalfMuT2;
          elsif T > Tw then
-            --  Wrapped up-chirp; Fb - B is the channel offset:
-            --  Fb*T + Fs*T + 0.5*Mu*T^2 - B*(T - Tw).
+            --  Wrapped up-chirp: subtract B*(T - Tw).
             BTw := B * Tw;
             FsT := Fs * T;
-            ChanT := Chan * T;
-            S1 := ChanT + FsT;
+            S1 := FbT + FsT;
             S2 := S1 + HalfMuT2;
-            S3 := S2 + BTw;
+            S3 := S2 - BT + BTw;
             Cycles := S3;
          else
             FsT := Fs * T;
@@ -363,12 +362,11 @@ package body Fhcss_Dsp with SPARK_Mode is
       Total      : Float := 0.0;
       Best_Power : Float := -1.0;
       Ratio      : Float;
-      Best_Bin   : Natural range 0 .. 31 := 0;
-      Half       : Integer;
+      Best_Bin   : Natural range 0 .. Band_Bins - 1 := 0;
       S_Nib      : Nibble;
    begin
       for N in 0 .. Symbol_Samples - 1 loop
-         Idx := (Natural (C) * N * 32) mod Symbol_Samples;
+         Idx := (Natural (C) * N * Band_Bins) mod Symbol_Samples;
          declare
             Cre : Float range -1.0 .. 1.0;
             Cim : Float range -1.0 .. 1.0;
@@ -392,11 +390,11 @@ package body Fhcss_Dsp with SPARK_Mode is
          end;
       end loop;
 
-      for K in 0 .. 31 loop
+      for K in 0 .. Band_Bins - 1 loop
          pragma Loop_Invariant
            (Total >= 0.0 and Total <= 3.0E8 * Float (K)
             and Best_Power >= -1.0 and Best_Power <= Total);
-         J := K - 16;
+         J := K - Half_Bins;
          if J >= 0 then
             Jm := J;
          else
@@ -428,17 +426,8 @@ package body Fhcss_Dsp with SPARK_Mode is
       pragma Assert (Ratio >= 0.0 and Ratio <= 1.0E6);
       Snr_Ratio := Ratio;
 
-      J := Integer (Best_Bin) - 16;
-      if J >= 0 then
-         Half := J / 2;
-      else
-         Half := -(((-J) + 1) / 2);
-      end if;
-      if Half < 0 then
-         S_Nib := Nibble (Half + 16);
-      else
-         S_Nib := Nibble (Half);
-      end if;
+      S_Nib := Nibble ((Best_Bin / Sub_Bins + Symbol_Alphabet / 2)
+                       mod Symbol_Alphabet);
       Data_Nibble := Fhcss_Framing.Gray_Inverse (S_Nib);
    end Demodulate;
 

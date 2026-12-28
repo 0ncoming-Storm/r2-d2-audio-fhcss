@@ -19,9 +19,9 @@ package body Fhcss_Lfsr with SPARK_Mode is
       Ch : Natural;
    begin
       H.State := Step (H.State);
-      Ch := Natural (H.State mod 8);
+      Ch := Natural (H.State mod Channel_Count);
       if Ch = H.Prev then
-         Ch := (Ch + 1) mod 8;
+         Ch := (Ch + 1) mod Channel_Count;
       end if;
       C := Ch;
       H.Prev := C;

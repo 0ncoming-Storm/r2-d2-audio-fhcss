@@ -10,8 +10,8 @@ import math
 import os
 
 FS = 48000
-BW = 2000.0
-FB = 2000.0
+BW = 1000.0
+FB = 625.0
 N = 768
 M = 16
 TS = N / FS

@@ -1,26 +1,26 @@
 FH-CSS Acoustic Modem SPARK Proof Summary
 ===========================================
-Date: 2026-12-28T04:53:17Z
+Date: 2026-12-28T05:04:55Z
 Project: fhcss_modem (Alire crate, Ada 2022 + C table/GF helpers)
 Command: alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
 
-Result: Success: all checks proved (558 checks).
+Result: Success: all checks proved (549 checks).
 
+Frequency plan: 5 channels of 1 kHz each from 625 Hz to 5625 Hz.
 Preamble: 32 up-chirps plus 2 down-chirps; lock requires at least 24 of 32
 preamble chirps to pass verification before the SFD check.
 FEC: shortened Reed-Solomon over GF(256), 32 parity bytes (up to 16 byte errors), CRC16 outer check.
 
 Full log tail:
- info: no contextual analysis of "C_GF_Mul" (body not seen yet)
---> fhcss_rs.adb:231:23
+ warning: initialization of "Power" has no effect
+--> fhcss_dsp.adb:361:07
+  361 |          Power      : Float range 0.0 .. 2.0E8 := 0.0;
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
- warning: no Global contract available for "C_GF_Mul" [assumed-global-null]
---> fhcss_rs.adb:231:23
-  231 |                   Acc := C_GF_Mul (Acc, Root) xor Codeword (J);
-      |                          ^~~~~~~~~~~~~~~~~~~
-      + assuming "C_GF_Mul" has no effect on global items
-Success: all checks proved (558 checks).
+ info: cannot unroll loop (too many loop iterations) [info-unrolling-inlining]
+--> fhcss_dsp.adb:368:40
+Success: all checks proved (549 checks).
 Summary logged in /home/storm/Projects/fhcss-acoustic-modem/obj/release/gnatprove/gnatprove.out
 
 Note: A level-2 DSP-only run (-u fhcss_dsp.adb -j 8) left 3 checks unproved due to
-the 5 s per-check prover time limit; level 4 proved all 558 project checks.
+the 5 s per-check prover time limit; level 4 proved all 549 project checks.
