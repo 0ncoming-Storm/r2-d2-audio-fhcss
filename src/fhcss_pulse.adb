@@ -51,6 +51,8 @@ package body Fhcss_Pulse with SPARK_Mode => Off is
    PA_STREAM_PLAYBACK : constant int := 1;
    PA_STREAM_RECORD   : constant int := 2;
    Chunk_Size         : constant := 4800;
+   --  Two seconds of silence lets a Bluetooth sink wake up before the frame.
+   Pre_Roll_Chunks    : constant := (2 * 48_000) / Chunk_Size;
    type PCM_Array is array (0 .. Chunk_Size - 1) of Integer_16;
 
    function To_PCM (F : Float) return Integer_16 is
@@ -100,6 +102,16 @@ package body Fhcss_Pulse with SPARK_Mode => Off is
          raise Pulse_Error with
            "pa_simple_new(playback) failed, code" & int'Image (Err);
       end if;
+
+      for K in 1 .. Pre_Roll_Chunks loop
+         if Pa_Simple_Write (H, Raw'Address, size_t (2 * Chunk_Size),
+                              Err'Address) /= 0
+         then
+            Pa_Simple_Free (H);
+            raise Pulse_Error with
+              "pa_simple_write failed, code" & int'Image (Err);
+         end if;
+      end loop;
 
       while Idx < Samples'Length loop
          Cnt := Natural'Min (Chunk_Size, Samples'Length - Idx);

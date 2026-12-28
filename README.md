@@ -51,7 +51,9 @@ bin/fhcss_modem --listen --json
 
 Options: `--tx-text TEXT`, `--tx-file PATH`, `--out-wav PATH`, `--play`,
 `--rx-wav PATH`, `--listen`, `--seed 0xNNNN`, `--json`.
-Audio is 48 kHz, 16-bit mono PCM via PulseAudio (`pa_simple`).
+Audio is 48 kHz, 16-bit mono PCM via PulseAudio (`pa_simple`). Playback
+sends 2 s of silence before the frame, so a sleeping Bluetooth speaker can
+wake up before the preamble starts.
 
 ## TUI
 
