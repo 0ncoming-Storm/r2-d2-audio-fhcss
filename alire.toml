@@ -6,7 +6,7 @@ authors = ["Vitez Orban-Imreh"]
 maintainers = ["Vitez Orban-Imreh <ironwood421@gmail.com>"]
 maintainers-logins = ["0ncoming-Storm"]
 licenses = "MIT"
-website = ""
-tags = []
+website = "https://github.com/0ncoming-Storm/fhcss-acoustic-modem"
+tags = ["spark", "ada", "acoustic-modem", "dsp", "fec", "textual"]
 
 executables = ["fhcss_modem"]
