@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish Linux release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install PulseAudio development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpulse-dev
+
+      - name: Set up Alire
+        uses: alire-project/setup-alire@v6.1.0
+
+      - name: Build modem
+        run: alr build --release
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Run loopback and TUI tests
+        run: uv run --project tui --with pytest pytest tests/test_loopback.py tests/test_tui_ack.py -q
+
+      - name: Build frozen chat client
+        working-directory: tui
+        run: |
+          uv run --project . --with pyinstaller pyinstaller --onefile --name droidchat \
+            --collect-all textual --collect-all rich \
+            --distpath dist --workpath build --specpath build droidchat.py
+
+      - name: Package release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp bin/fhcss_modem release/
+          cp tui/dist/droidchat release/
+          cp README.md LICENSE release/
+          tar -czf release/r2-d2-audio-fhcss-linux-x86_64.tar.gz \
+            -C release fhcss_modem droidchat README.md LICENSE
+          (cd release && sha256sum r2-d2-audio-fhcss-linux-x86_64.tar.gz fhcss_modem droidchat > SHA256SUMS)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "R2-D2 (audio FHCSS) ${{ github.ref_name }}"
+          body: |
+            Linux x86_64 release of R2-D2 (audio FHCSS).
+
+            Assets:
+            - `r2-d2-audio-fhcss-linux-x86_64.tar.gz` - archive with `fhcss_modem`, `droidchat`, `README.md`, and `LICENSE`
+            - `fhcss_modem` - modem CLI
+            - `droidchat` - chat client
+            - `SHA256SUMS` - checksums for the three files above
+
+            Verify downloads with `sha256sum -c SHA256SUMS`.
+          files: |
+            release/r2-d2-audio-fhcss-linux-x86_64.tar.gz
+            release/fhcss_modem
+            release/droidchat
+            release/SHA256SUMS
+          fail_on_unmatched_files: true
+          generate_release_notes: true

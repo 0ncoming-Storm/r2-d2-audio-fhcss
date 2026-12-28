@@ -1,15 +1,17 @@
-# FH-CSS Acoustic Modem Suite
+# R2-D2 (audio FHCSS)
 
+[![CI](https://github.com/0ncoming-Storm/r2-d2-audio-fhcss/actions/workflows/ci.yml/badge.svg)](https://github.com/0ncoming-Storm/r2-d2-audio-fhcss/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/0ncoming-Storm/r2-d2-audio-fhcss)](https://github.com/0ncoming-Storm/r2-d2-audio-fhcss/releases)
 ![SPARK proved](https://img.shields.io/badge/SPARK-579%20checks%20proved-brightgreen)
-![Tests](https://img.shields.io/badge/tests-11%20passed-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Ada 2022](https://img.shields.io/badge/Ada-2022-6b4fbb)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab)
 
-An audible **frequency-hopping chirp spread spectrum (FH-CSS)** modem written in
-Ada 2022 / SPARK, with a Python/Textual chat client called **DroidChat**.
-It sends text and small files through sound: a speaker on one computer and a
-microphone on another. No radio and no network link are needed.
+**R2-D2 (audio FHCSS)** is an audible **frequency-hopping chirp spread spectrum
+(FH-CSS)** modem written in Ada 2022 / SPARK, with a Python/Textual chat client
+called **DroidChat**. It sends text and small files through sound: a speaker on
+one computer and a microphone on another. No radio and no network link are
+needed.
 
 The modem has a SPARK-verified DSP, framing, CRC and Reed–Solomon core. The
 chat client adds live band meters, half-duplex squelch, and an ACK/retry layer
@@ -81,6 +83,27 @@ uv run --project . --with pyinstaller pyinstaller --onefile --name droidchat \
 ```
 
 Place `fhcss_modem` next to `droidchat`, or set `FHCSS_MODEM_BIN` to its path.
+
+### Download a release
+
+Linux x86_64 builds are attached to
+[GitHub Releases](https://github.com/0ncoming-Storm/r2-d2-audio-fhcss/releases).
+Each release contains `fhcss_modem`, `droidchat`, an archive with both binaries
+and the documentation, and `SHA256SUMS`. To verify a download:
+
+```sh
+sha256sum -c SHA256SUMS
+```
+
+## CI and releases
+
+- `.github/workflows/ci.yml` runs on pushes to `master`, pull requests, and
+  manual dispatch. It builds the modem, runs the loopback and TUI tests, checks
+  the CLI, and runs the level-4 SPARK proof in a separate job.
+- `.github/workflows/release.yml` runs when a `v*` tag is pushed. It builds
+  `fhcss_modem`, freezes `droidchat`, runs the tests, packages the Linux x86_64
+  files, writes `SHA256SUMS`, and publishes a GitHub Release.
+- To publish a new release: `git tag v0.2.0 && git push origin v0.2.0`.
 
 ## Protocol at a glance
 
@@ -168,17 +191,20 @@ uv run --project tui --with pytest pytest \
 - `tests/test_tui_ack.py` uses a fake modem process to check CRC16, waiting for
   an ACK, retrying three times without an ACK, and automatic ACK replies.
 
-Current result: **11 tests passed**.
+Current result: **11 tests passed**. CI runs the same test command on each push
+and pull request.
 
 ### SPARK proof
 
 ```sh
+alr -n install gnatprove
+export PATH="$HOME/.alire/bin:$PATH"
 alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
 ```
 
 Current result: **all 579 checks proved** at level 4. See
 [`docs/spark_proof_summary.txt`](docs/spark_proof_summary.txt) for the summary
-and log tail.
+and log tail. CI runs the proof in a separate job.
 
 The current build was verified with WAV loopbacks and mock TUI tests; it has
 not been re-tested over air since the erasure and ACK changes.
@@ -205,6 +231,7 @@ listener while the speaker is active (half-duplex squelch). It displays:
 ## Repository layout
 
 ```text
+.github/workflows/      CI and tag-release workflows
 src/                    Ada 2022 / SPARK modem sources and C GF/table helpers
 scripts/gen_tables.py   Generates chirp/window tables
 tests/test_loopback.py  WAV loopback tests

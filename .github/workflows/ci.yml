@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: Build and test (Linux x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install PulseAudio development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpulse-dev
+
+      - name: Set up Alire
+        uses: alire-project/setup-alire@v6.1.0
+
+      - name: Build modem
+        run: alr build --release
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Run loopback and TUI tests
+        run: uv run --project tui --with pytest pytest tests/test_loopback.py tests/test_tui_ack.py -q
+
+      - name: Check modem CLI
+        run: bin/fhcss_modem --help
+
+  proof:
+    name: SPARK proof (level 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install PulseAudio development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpulse-dev
+
+      - name: Set up Alire
+        uses: alire-project/setup-alire@v6.1.0
+
+      - name: Install GNATprove
+        run: |
+          alr -n install gnatprove
+          echo "$HOME/.alire/bin" >> "$GITHUB_PATH"
+
+      - name: Build and prove
+        run: |
+          alr build --release
+          alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8

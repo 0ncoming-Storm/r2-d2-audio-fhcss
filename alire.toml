@@ -1,12 +1,12 @@
 name = "fhcss_modem"
-description = "FH-CSS audible acoustic modem (SPARK)"
-version = "0.1.0-dev"
+description = "R2-D2 (audio FHCSS): FH-CSS audible acoustic modem (SPARK)"
+version = "0.1.0"
 
 authors = ["Vitez Orban-Imreh"]
 maintainers = ["Vitez Orban-Imreh <ironwood421@gmail.com>"]
 maintainers-logins = ["0ncoming-Storm"]
 licenses = "MIT"
-website = "https://github.com/0ncoming-Storm/fhcss-acoustic-modem"
+website = "https://github.com/0ncoming-Storm/r2-d2-audio-fhcss"
 tags = ["spark", "ada", "acoustic-modem", "dsp", "fec", "textual"]
 
 executables = ["fhcss_modem"]

@@ -1,5 +1,5 @@
-FH-CSS Acoustic Modem SPARK Proof Summary
-===========================================
+R2-D2 (audio FHCSS) SPARK Proof Summary
+========================================
 Date: 2026-12-28T06:22:06Z
 Project: fhcss_modem (Alire crate, Ada 2022 + C table/GF helpers)
 Command: alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
