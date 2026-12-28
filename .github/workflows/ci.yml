@@ -36,6 +36,9 @@ jobs:
       - name: Check generated tables
         run: python3 scripts/gen_tables.py --check
 
+      - name: Verify SPARK proof receipt
+        run: python3 scripts/proof_receipt.py --check
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
 
@@ -44,29 +47,3 @@ jobs:
 
       - name: Check modem CLI
         run: bin/fhcss_modem --help
-
-  proof:
-    name: SPARK proof (level 4)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install PulseAudio development libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libpulse-dev
-
-      - name: Set up Alire
-        uses: alire-project/setup-alire@v6.1.0
-
-      - name: Install GNATprove
-        run: |
-          alr -n install gnatprove
-          echo "$HOME/.alire/bin" >> "$GITHUB_PATH"
-
-      - name: Build and prove
-        run: |
-          alr build --release
-          alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8

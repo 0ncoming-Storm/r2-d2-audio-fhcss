@@ -37,6 +37,9 @@ jobs:
       - name: Check generated tables
         run: python3 scripts/gen_tables.py --check
 
+      - name: Verify SPARK proof receipt
+        run: python3 scripts/proof_receipt.py --check
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
 

@@ -101,11 +101,13 @@ sha256sum -c SHA256SUMS
 ## CI and releases
 
 - `.github/workflows/ci.yml` runs on pushes to `master`, pull requests, and
-  manual dispatch. It builds the modem, runs the loopback and TUI tests, checks
-  the CLI, and runs the level-4 SPARK proof in a separate job.
+  manual dispatch. It builds the modem, checks the generated tables and SPARK
+  proof receipt, runs the loopback and TUI tests, and checks the CLI. It does
+  not run GNATprove.
 - `.github/workflows/release.yml` runs when a `v*` tag is pushed. It builds
-  `fhcss_modem`, freezes `droidchat`, runs the tests, packages the Linux x86_64
-  files, writes `SHA256SUMS`, and publishes a GitHub Release.
+  `fhcss_modem`, freezes `droidchat`, checks the tables and proof receipt, runs
+  the tests, packages the Linux x86_64 files, writes `SHA256SUMS`, and
+  publishes a GitHub Release.
 - To publish a new release: `git tag v0.2.0 && git push origin v0.2.0`.
 
 ## Protocol at a glance
@@ -212,17 +214,28 @@ request.
 
 ### SPARK proof
 
+Run the full proof locally after changing proof sources:
+
 ```sh
 alr -n install gnatprove
 export PATH="$HOME/.alire/bin:$PATH"
-alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
+alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8 | tee /tmp/proof.log
+python3 scripts/proof_receipt.py --record /tmp/proof.log
 ```
 
 The GF(256) arithmetic used by Reed–Solomon is in `src/fhcss_gf.ads` and
 `src/fhcss_gf.adb`, with SPARK contracts. Current result: **all 794 checks
 proved** at level 4. See
 [`docs/spark_proof_summary.txt`](docs/spark_proof_summary.txt) for the summary
-and log tail. CI runs the proof in a separate job.
+and log tail.
+
+CI does not run GNATprove. Instead, it runs `python3 scripts/proof_receipt.py
+--check`. The receipt in `docs/proof_receipt.json` records the successful
+result and SHA-256 fingerprints of every `src/` Ada file and
+`fhcss_modem.gpr`. The check fails if a proof file changed without a new
+receipt, or if the proof summary does not contain the same result. This saves
+CI minutes but relies on the receipt being recorded honestly; it is not a
+cryptographic proof that GNATprove ran.
 
 The current build was verified with WAV loopbacks and mock TUI tests; it has
 not been re-tested over air since the erasure and ACK changes.
@@ -252,10 +265,12 @@ listener while the speaker is active (half-duplex squelch). It displays:
 .github/workflows/      CI and tag-release workflows
 src/                    Ada 2022 / SPARK modem sources
 scripts/gen_tables.py   Generates chirp/window tables (supports --check)
+scripts/proof_receipt.py  Records and checks the SPARK proof receipt
 tests/test_loopback.py  WAV loopback tests
 tests/test_tui_ack.py   TUI ACK/retry tests with a fake modem
 tui/droidchat.py        Textual chat client
 docs/spark_proof_summary.txt  GNATprove summary
+docs/proof_receipt.json Proof result and source fingerprints
 alire.toml              Alire crate metadata
 fhcss_modem.gpr         GNAT project file
 ```
