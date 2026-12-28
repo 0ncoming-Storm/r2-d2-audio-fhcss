@@ -1,0 +1,54 @@
+--  Shared types and constants for the FH-CSS acoustic modem.
+with Interfaces; use Interfaces;
+
+package Fhcss_Types with SPARK_Mode is
+   Sample_Rate         : constant := 48_000;
+   Bandwidth           : constant := 2_000;
+   Base_Frequency      : constant := 2_000;
+   Channel_Count       : constant := 8;
+   Symbol_Alphabet     : constant := 16;
+   Symbol_Samples      : constant := 768;
+   Symbol_Duration_Ms  : constant := 16;
+   Preamble_Symbols    : constant := 8;
+   Sfd_Symbols         : constant := 2;
+   Header_Symbols      : constant := 4;
+   Sync_Symbols        : constant := Preamble_Symbols + Sfd_Symbols;
+   Max_Payload         : constant := 128;
+   Max_Payload_Symbols : constant := 455;
+   Max_Frame_Symbols   : constant :=
+     Sync_Symbols + Header_Symbols + Max_Payload_Symbols;
+   Default_Seed        : constant := 16#ACE1#;
+   Signal_Amplitude    : constant := 0.7;
+   Taper_Samples       : constant := 19;
+   Pi                  : constant := 3.141592653589793;
+   Two_Pi              : constant := 6.283185307179586;
+
+   subtype Unit_Float is Float range -1.0 .. 1.0;
+
+   subtype Channel_Index is Natural range 0 .. Channel_Count - 1;
+   subtype Symbol_Value is Natural range 0 .. Symbol_Alphabet - 1;
+   subtype Nibble is Natural range 0 .. 15;
+   subtype Byte is Interfaces.Unsigned_8;
+   subtype Word16 is Interfaces.Unsigned_16;
+   subtype Payload_Length is Natural range 0 .. Max_Payload;
+   subtype Payload_Symbol_Count is Natural range 7 .. Max_Payload_Symbols;
+   subtype Frame_Count is Natural range 21 .. Max_Frame_Symbols;
+
+   type Complex is record
+      Re : Float;
+      Im : Float;
+   end record;
+
+   type Sample_Array is array (Natural range <>) of Float;
+   type Byte_Array is array (Natural range <>) of Byte;
+   type Nibble_Array is array (Natural range <>) of Nibble;
+   type Complex_Array is array (Natural range <>) of Complex;
+
+   type Symbol_Plan is record
+      Channel : Channel_Index;
+      Value   : Symbol_Value;
+      Down    : Boolean;
+   end record;
+
+   type Frame_Plan is array (0 .. Max_Frame_Symbols - 1) of Symbol_Plan;
+end Fhcss_Types;

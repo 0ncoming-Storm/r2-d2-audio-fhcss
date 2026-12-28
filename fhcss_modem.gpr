@@ -8,12 +8,27 @@ project Fhcss_Modem is
    for Main use ("fhcss_modem.adb");
 
    package Compiler is
-      for Default_Switches ("Ada") use Fhcss_Modem_Config.Ada_Compiler_Switches;
+      case Fhcss_Modem_Config.Build_Profile is
+         when "release" =>
+            for Default_Switches ("Ada") use
+              ("-O3", "-gnat2022", "-gnatwa", "-gnatw.X");
+         when others =>
+            for Default_Switches ("Ada") use
+              ("-O2", "-g", "-gnat2022", "-gnatwa", "-gnatw.X");
+      end case;
    end Compiler;
 
    package Binder is
       for Switches ("Ada") use ("-Es"); --  Symbolic traceback
    end Binder;
+
+   package Linker is
+      --  GPRbuild 26 ignores Linker_Options in the main project, so the
+      --  external libraries are also listed in Linker'Switches.
+      for Linker_Options use ("-lpulse-simple", "-lpulse", "-lm");
+      for Switches ("Ada") use
+        ("-Wl,--no-as-needed", "-lpulse-simple", "-lpulse", "-lm");
+   end Linker;
 
    package Install is
       for Artifacts (".") use ("share");

@@ -1,4 +1,429 @@
+pragma SPARK_Mode (Off);
+
+with Ada.Text_IO; use Ada.Text_IO;
+with Ada.Command_Line; use Ada.Command_Line;
+with Ada.Exceptions; use Ada.Exceptions;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Strings.Fixed;
+with Ada.Numerics.Generic_Elementary_Functions;
+with Ada.Streams; use Ada.Streams;
+with Ada.Streams.Stream_IO;
+with Interfaces; use Interfaces;
+with System;
+with Fhcss_Types; use Fhcss_Types;
+with Fhcss_Framing;
+with Fhcss_Dsp;
+with Fhcss_Decoder;
+with Fhcss_Wav;
+with Fhcss_Pulse;
+
 procedure Fhcss_Modem is
+   package Math is new Ada.Numerics.Generic_Elementary_Functions
+     (Long_Float);
+   use type Ada.Streams.Stream_Element_Offset;
+   use type Ada.Streams.Stream_Element;
+
+   Seed  : Word16 := Default_Seed;
+   Json  : Boolean := False;
+
+   procedure Print_Usage is
+   begin
+      Put_Line ("fhcss_modem - FH-CSS audible acoustic modem");
+      Put_Line ("Usage: fhcss_modem [mode] [options]");
+      Put_Line ("  --tx-text <text>   Modulate text (max 128 bytes)");
+      Put_Line ("  --tx-file <path>   Modulate raw file bytes (max 128 bytes)");
+      Put_Line ("  --out-wav <path>   Write modulated audio to a 48 kHz WAV");
+      Put_Line ("  --play             Play modulated audio on the speaker");
+      Put_Line ("  --rx-wav <path>    Decode packets from a WAV file");
+      Put_Line ("  --listen           Listen on the microphone continuously");
+      Put_Line ("  --seed <uint16>    Hopping PRNG seed (default 0xACE1)");
+      Put_Line ("  --json             Emit JSON events on stdout");
+      Put_Line ("  --help             Show this help");
+   end Print_Usage;
+
+   function Trimmed_Image (V : Natural) return String is
+   begin
+      return Ada.Strings.Fixed.Trim (Natural'Image (V), Ada.Strings.Left);
+   end Trimmed_Image;
+
+   function Format_2 (X : Long_Float) return String is
+      Neg    : constant Boolean := X < 0.0;
+      A      : constant Long_Float := abs X;
+      Scaled : constant Long_Long_Integer :=
+        Long_Long_Integer (A * 100.0 + 0.5);
+      Whole  : constant Long_Long_Integer := Scaled / 100;
+      Frac   : constant Long_Long_Integer := Scaled mod 100;
+      W      : constant String :=
+        Ada.Strings.Fixed.Trim (Long_Long_Integer'Image (Whole),
+                                Ada.Strings.Left);
+      F      : constant String :=
+        Ada.Strings.Fixed.Trim (Long_Long_Integer'Image (Frac),
+                                Ada.Strings.Left);
+   begin
+      return (if Neg then "-" else "") & W & "."
+        & (if Frac < 10 then "0" & F else F);
+   end Format_2;
+
+   function Ratio_To_Db (R : Float) return Long_Float is
+   begin
+      if R <= 0.0 then
+         return 0.0;
+      end if;
+      return 10.0 * Math.Log (Long_Float (R), 10.0);
+   end Ratio_To_Db;
+
+   function Json_Escape (Data : Byte_Array; Len : Natural) return String is
+      Hex : constant String := "0123456789abcdef";
+      R   : Unbounded_String := Null_Unbounded_String;
+      B   : Natural;
+   begin
+      for I in 0 .. Len - 1 loop
+         B := Natural (Data (Data'First + I));
+         if B = 34 then
+            Append (R, "\""");
+         elsif B = 92 then
+            Append (R, "\\");
+         elsif B >= 32 and then B <= 126 then
+            Append (R, Character'Val (B));
+         else
+            Append (R, "\u00" & Hex (B / 16 + 1) & Hex (B mod 16 + 1));
+         end if;
+      end loop;
+      return To_String (R);
+   end Json_Escape;
+
+   function Hex_String (Data : Byte_Array; Len : Natural) return String is
+      Hex : constant String := "0123456789abcdef";
+      R   : String (1 .. 2 * Len);
+      B   : Natural;
+   begin
+      for I in 0 .. Len - 1 loop
+         B := Natural (Data (Data'First + I));
+         R (2 * I + 1) := Hex (B / 16 + 1);
+         R (2 * I + 2) := Hex (B mod 16 + 1);
+      end loop;
+      return R;
+   end Hex_String;
+
+   procedure Emit_Status (Msg : String) is
+   begin
+      if Json then
+         Put_Line ("{""type"": ""status"", ""msg"": """ & Msg & """}");
+      else
+         Put_Line (Standard_Error, "[fhcss_modem] " & Msg);
+      end if;
+      Ada.Text_IO.Flush (Standard_Output);
+   end Emit_Status;
+
+   procedure Emit_Rx (Data : Byte_Array; Len : Natural;
+                      Snr_Db : Long_Float; Corrected : Natural) is
+   begin
+      if Json then
+         Put_Line ("{""type"": ""rx"", ""payload"": """
+                   & Json_Escape (Data, Len)
+                   & """, ""snr"": " & Format_2 (Snr_Db)
+                   & ", ""fec_corrected"": " & Trimmed_Image (Corrected)
+                   & ", ""bytes"": " & Trimmed_Image (Len)
+                   & ", ""payload_hex"": """
+                   & Hex_String (Data, Len) & """}");
+      else
+         for I in 0 .. Len - 1 loop
+            Put (Character'Val (Natural (Data (Data'First + I))));
+         end loop;
+         New_Line;
+      end if;
+      Ada.Text_IO.Flush (Standard_Output);
+   end Emit_Rx;
+
+   procedure Emit_Event (E : Fhcss_Decoder.Decoder_Event) is
+   begin
+      case E.Kind is
+         when Fhcss_Decoder.Rx_Payload =>
+            Emit_Rx (E.Payload, E.Payload_Len,
+                     Ratio_To_Db (E.Snr_Ratio), E.Corrected);
+         when Fhcss_Decoder.Status_Event =>
+            case E.Status is
+               when Fhcss_Decoder.Status_Locked =>
+                  Emit_Status ("PREAMBLE LOCKED");
+               when Fhcss_Decoder.Status_Header_Error =>
+                  Emit_Status ("header CRC error");
+               when Fhcss_Decoder.Status_Crc_Error =>
+                  Emit_Status ("payload CRC error");
+            end case;
+      end case;
+   end Emit_Event;
+
+   function Parse_Seed (S : String) return Word16 is
+      V : Natural := 0;
+      K : Natural;
+   begin
+      if S'Length = 0 then
+         raise Program_Error with "empty seed";
+      end if;
+      if S'Length >= 2 and then S (S'First) = '0'
+        and then (S (S'First + 1) = 'x' or else S (S'First + 1) = 'X')
+      then
+         K := S'First + 2;
+         if K > S'Last then
+            raise Program_Error with "invalid hex seed";
+         end if;
+         while K <= S'Last loop
+            if S (K) in '0' .. '9' then
+               V := V * 16 + Character'Pos (S (K)) - Character'Pos ('0');
+            elsif S (K) in 'a' .. 'f' then
+               V := V * 16 + 10 + Character'Pos (S (K))
+                 - Character'Pos ('a');
+            elsif S (K) in 'A' .. 'F' then
+               V := V * 16 + 10 + Character'Pos (S (K))
+                 - Character'Pos ('A');
+            else
+               raise Program_Error with "invalid hex seed digit";
+            end if;
+            if V > 65535 then
+               raise Program_Error with "seed exceeds 16 bits";
+            end if;
+            K := K + 1;
+         end loop;
+      else
+         for C of S loop
+            if C not in '0' .. '9' then
+               raise Program_Error with "invalid decimal seed digit";
+            end if;
+            V := V * 10 + Character'Pos (C) - Character'Pos ('0');
+            if V > 65535 then
+               raise Program_Error with "seed exceeds 16 bits";
+            end if;
+         end loop;
+      end if;
+      return Word16 (V);
+   end Parse_Seed;
+
+   procedure Load_File (Path : String; Buf : out Byte_Array;
+                        Len : out Natural) is
+      package SIO renames Ada.Streams.Stream_IO;
+      F    : SIO.File_Type;
+      Raw  : Stream_Element_Array (0 .. Max_Payload - 1);
+      Last : Stream_Element_Offset;
+      Sz   : Stream_Element_Offset;
+   begin
+      Len := 0;
+      SIO.Open (F, SIO.In_File, Path);
+      begin
+         Sz := Stream_Element_Offset (SIO.Size (F));
+         if Sz = 0 then
+            SIO.Close (F);
+            raise Program_Error with "input file is empty";
+         end if;
+         if Sz > Stream_Element_Offset (Max_Payload) then
+            SIO.Close (F);
+            raise Program_Error with "input file exceeds 128 bytes";
+         end if;
+         SIO.Read (F, Raw (0 .. Sz - 1), Last);
+         SIO.Close (F);
+         Len := Natural (Last) + 1;
+         for I in 0 .. Len - 1 loop
+            Buf (I) := Byte (Raw (Stream_Element_Offset (I)));
+         end loop;
+      exception
+         when others =>
+            if SIO.Is_Open (F) then
+               SIO.Close (F);
+            end if;
+            raise;
+      end;
+   end Load_File;
+
+   procedure Do_Tx (Has_Text : Boolean; Text : Unbounded_String;
+                    File_Path : Unbounded_String;
+                    Out_Wav : Unbounded_String;
+                    Play_Flag : Boolean) is
+      Payload : Byte_Array (0 .. Max_Payload - 1) := (others => 0);
+      Len     : Natural := 0;
+      Frame   : Frame_Plan;
+      Count   : Frame_Count;
+      N_Samp  : Natural;
+      Samples : Fhcss_Wav.Sample_Access := null;
+      S       : constant String := To_String (Text);
+   begin
+      if Has_Text then
+         if S'Length = 0 then
+            raise Program_Error with "text payload is empty";
+         end if;
+         if S'Length > Max_Payload then
+            raise Program_Error with "text payload exceeds 128 bytes";
+         end if;
+         Len := S'Length;
+         for I in 0 .. Len - 1 loop
+            Payload (I) := Byte (Character'Pos (S (S'First + I)));
+         end loop;
+      else
+         Load_File (To_String (File_Path), Payload, Len);
+      end if;
+
+      Fhcss_Framing.Build_Frame
+        (Payload (0 .. Len - 1), Seed, Frame, Count);
+      N_Samp := Count * Symbol_Samples;
+      Samples := new Sample_Array (0 .. N_Samp - 1);
+      Samples.all := (others => 0.0);
+      Fhcss_Dsp.Synthesize_Frame (Frame, Count, Samples.all);
+
+      if Length (Out_Wav) > 0 then
+         Fhcss_Wav.Write_Wav (To_String (Out_Wav), Samples.all);
+         Emit_Status ("wav written");
+      end if;
+      if Play_Flag then
+         Emit_Status ("transmitting");
+         Fhcss_Pulse.Play (Samples.all);
+         Emit_Status ("playback complete");
+      end if;
+      Fhcss_Wav.Free (Samples);
+   end Do_Tx;
+
+   procedure Do_Rx_Wav (Path : String) is
+      Samples     : Fhcss_Wav.Sample_Access := null;
+      State       : Fhcss_Decoder.Decoder_State;
+      Events      : Fhcss_Decoder.Event_Array;
+      Event_Count : Natural;
+      Pos         : Natural := 0;
+      Chunk       : Sample_Array (0 .. Fhcss_Decoder.Feed_Chunk_Max - 1)
+        := (others => 0.0);
+      N           : Natural;
+   begin
+      Fhcss_Wav.Read_Wav (Path, Samples);
+      Fhcss_Decoder.Init (State, Seed);
+      while Pos < Samples'Length loop
+         N := Natural'Min (Fhcss_Decoder.Feed_Chunk_Max,
+                           Samples'Length - Pos);
+         for J in 0 .. N - 1 loop
+            Chunk (J) := Samples (Pos + J);
+         end loop;
+         Fhcss_Decoder.Feed (State, Chunk (0 .. N - 1),
+                             Events, Event_Count);
+         for E in 1 .. Event_Count loop
+            Emit_Event (Events (E));
+         end loop;
+         Pos := Pos + N;
+      end loop;
+      Emit_Status ("rx complete");
+      Fhcss_Wav.Free (Samples);
+   end Do_Rx_Wav;
+
+   procedure Do_Listen is
+      State       : Fhcss_Decoder.Decoder_State;
+      Events      : Fhcss_Decoder.Event_Array;
+      Event_Count : Natural;
+      Handle      : System.Address := System.Null_Address;
+      Chunk       : Sample_Array (0 .. Fhcss_Decoder.Feed_Chunk_Max - 1)
+        := (others => 0.0);
+   begin
+      Fhcss_Pulse.Open_Record (Handle);
+      Fhcss_Decoder.Init (State, Seed);
+      Emit_Status ("listening");
+      loop
+         Fhcss_Pulse.Read_Record (Handle, Chunk);
+         Fhcss_Decoder.Feed (State, Chunk, Events, Event_Count);
+         for E in 1 .. Event_Count loop
+            Emit_Event (Events (E));
+         end loop;
+      end loop;
+   end Do_Listen;
+
+   Has_Tx_Text : Boolean := False;
+   Has_Tx_File : Boolean := False;
+   Tx_Text     : Unbounded_String := Null_Unbounded_String;
+   Tx_File     : Unbounded_String := Null_Unbounded_String;
+   Out_Wav     : Unbounded_String := Null_Unbounded_String;
+   Rx_Wav      : Unbounded_String := Null_Unbounded_String;
+   Play_Flag   : Boolean := False;
+   Listen_Flag : Boolean := False;
+   I           : Positive := 1;
+   Tx_Mode     : Boolean;
+   Rx_Mode     : Boolean;
 begin
-   null;
+   while I <= Argument_Count loop
+      declare
+         A : constant String := Argument (I);
+      begin
+         if A = "--tx-text" then
+            if I = Argument_Count then
+               raise Program_Error with "--tx-text needs a value";
+            end if;
+            I := I + 1;
+            Tx_Text := To_Unbounded_String (Argument (I));
+            Has_Tx_Text := True;
+         elsif A = "--tx-file" then
+            if I = Argument_Count then
+               raise Program_Error with "--tx-file needs a value";
+            end if;
+            I := I + 1;
+            Tx_File := To_Unbounded_String (Argument (I));
+            Has_Tx_File := True;
+         elsif A = "--out-wav" then
+            if I = Argument_Count then
+               raise Program_Error with "--out-wav needs a value";
+            end if;
+            I := I + 1;
+            Out_Wav := To_Unbounded_String (Argument (I));
+         elsif A = "--rx-wav" then
+            if I = Argument_Count then
+               raise Program_Error with "--rx-wav needs a value";
+            end if;
+            I := I + 1;
+            Rx_Wav := To_Unbounded_String (Argument (I));
+         elsif A = "--seed" then
+            if I = Argument_Count then
+               raise Program_Error with "--seed needs a value";
+            end if;
+            I := I + 1;
+            Seed := Parse_Seed (Argument (I));
+         elsif A = "--play" then
+            Play_Flag := True;
+         elsif A = "--listen" then
+            Listen_Flag := True;
+         elsif A = "--json" then
+            Json := True;
+         elsif A = "--help" or else A = "-h" then
+            Print_Usage;
+            return;
+         else
+            raise Program_Error with "unknown option: " & A;
+         end if;
+      end;
+      I := I + 1;
+   end loop;
+
+   if Has_Tx_Text and Has_Tx_File then
+      raise Program_Error with "use only one of --tx-text and --tx-file";
+   end if;
+   Tx_Mode := Has_Tx_Text or Has_Tx_File;
+   Rx_Mode := Length (Rx_Wav) > 0 or Listen_Flag;
+   if Length (Rx_Wav) > 0 and Listen_Flag then
+      raise Program_Error with "use only one of --rx-wav and --listen";
+   end if;
+   if Tx_Mode and Rx_Mode then
+      raise Program_Error with "cannot transmit and receive together";
+   end if;
+   if not Tx_Mode and not Rx_Mode then
+      Print_Usage;
+      raise Program_Error with "no mode selected";
+   end if;
+   if Tx_Mode and not (Play_Flag or Length (Out_Wav) > 0) then
+      raise Program_Error with "transmit needs --out-wav or --play";
+   end if;
+
+   if Tx_Mode then
+      Do_Tx (Has_Tx_Text, Tx_Text, Tx_File, Out_Wav, Play_Flag);
+   elsif Listen_Flag then
+      Do_Listen;
+   else
+      Do_Rx_Wav (To_String (Rx_Wav));
+   end if;
+exception
+   when E : others =>
+      if Exception_Message (E)'Length > 0 then
+         Put_Line (Standard_Error, "fhcss_modem: " & Exception_Message (E));
+      else
+         Put_Line (Standard_Error, "fhcss_modem: " & Exception_Name (E));
+      end if;
+      Set_Exit_Status (Failure);
 end Fhcss_Modem;
