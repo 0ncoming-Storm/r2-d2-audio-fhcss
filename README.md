@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/0ncoming-Storm/r2-d2-audio-fhcss/actions/workflows/ci.yml/badge.svg)](https://github.com/0ncoming-Storm/r2-d2-audio-fhcss/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/0ncoming-Storm/r2-d2-audio-fhcss)](https://github.com/0ncoming-Storm/r2-d2-audio-fhcss/releases)
-![SPARK proved](https://img.shields.io/badge/SPARK-579%20checks%20proved-brightgreen)
+![SPARK proved](https://img.shields.io/badge/SPARK-598%20checks%20proved-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Ada 2022](https://img.shields.io/badge/Ada-2022-6b4fbb)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab)
@@ -13,15 +13,15 @@ called **DroidChat**. It sends text and small files through sound: a speaker on
 one computer and a microphone on another. No radio and no network link are
 needed.
 
-The modem has a SPARK-verified DSP, framing, CRC and Reed–Solomon core. The
-chat client adds live band meters, half-duplex squelch, and an ACK/retry layer
-for unreliable acoustic links.
+The modem has a SPARK-verified DSP, framing, CRC, GF(256) arithmetic, and
+Reed–Solomon core. The chat client adds live band meters, half-duplex squelch,
+and an ACK/retry layer for unreliable acoustic links.
 
 ## Features
 
 - **Audible FH-CSS waveform** — 16-ary chirp symbols in three 1 kHz bands from
   625 Hz to 3625 Hz.
-- **SPARK-verified modem core** — 579 proof checks pass at GNATprove level 4.
+- **SPARK-verified modem core** — 598 proof checks pass at GNATprove level 4.
 - **Reed–Solomon errors and erasures** — 32 parity bytes fix up to 16 unknown
   byte errors or up to 32 erased bytes. Low-confidence symbols become erasures.
 - **Header repetition** — each header nibble is sent three times on channel 0
@@ -194,6 +194,16 @@ uv run --project tui --with pytest pytest \
 Current result: **11 tests passed**. CI runs the same test command on each push
 and pull request.
 
+### Table data check
+
+```sh
+python3 scripts/gen_tables.py --check
+```
+
+The generator validates table lengths, finite values, value ranges, window
+taper and symmetry, and compares its output with the checked-in files. CI runs
+this check on each push and pull request.
+
 ### SPARK proof
 
 ```sh
@@ -202,7 +212,9 @@ export PATH="$HOME/.alire/bin:$PATH"
 alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
 ```
 
-Current result: **all 579 checks proved** at level 4. See
+The GF(256) arithmetic used by Reed–Solomon is in `src/fhcss_gf.ads` and
+`src/fhcss_gf.adb`, with SPARK contracts. Current result: **all 598 checks
+proved** at level 4. See
 [`docs/spark_proof_summary.txt`](docs/spark_proof_summary.txt) for the summary
 and log tail. CI runs the proof in a separate job.
 
@@ -232,8 +244,8 @@ listener while the speaker is active (half-duplex squelch). It displays:
 
 ```text
 .github/workflows/      CI and tag-release workflows
-src/                    Ada 2022 / SPARK modem sources and C GF/table helpers
-scripts/gen_tables.py   Generates chirp/window tables
+src/                    Ada 2022 / SPARK modem sources and C table helpers
+scripts/gen_tables.py   Generates chirp/window tables (supports --check)
 tests/test_loopback.py  WAV loopback tests
 tests/test_tui_ack.py   TUI ACK/retry tests with a fake modem
 tui/droidchat.py        Textual chat client

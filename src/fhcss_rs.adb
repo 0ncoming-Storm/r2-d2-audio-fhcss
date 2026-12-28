@@ -1,4 +1,5 @@
 with Interfaces;
+with Fhcss_GF;
 use type Interfaces.Unsigned_8;
 
 package body Fhcss_RS with SPARK_Mode is
@@ -13,15 +14,6 @@ package body Fhcss_RS with SPARK_Mode is
       25 => 232, 26 => 246, 27 => 142, 28 => 50,  29 => 189,
       30 => 29,  31 => 232, 32 => 1);
 
-   function C_GF_Mul (A, B : Byte) return Byte
-     with Import, Convention => C, External_Name => "fhcss_gf_mul";
-
-   function C_GF_Inv (A : Byte) return Byte
-     with Import, Convention => C, External_Name => "fhcss_gf_inv";
-
-   function C_GF_Alpha (E : Integer) return Byte
-     with Import, Convention => C, External_Name => "fhcss_gf_alpha";
-
    procedure Encode (Data   : Byte_Array;
                      Parity : out Byte_Array) is
       Reg     : Byte_Array (0 .. RS_Parity - 1) := (others => 0);
@@ -31,9 +23,9 @@ package body Fhcss_RS with SPARK_Mode is
       Parity := (others => 0);
       for D in 0 .. Data'Length - 1 loop
          Top := Data (D) xor Reg (RS_Parity - 1);
-         New_Reg (0) := C_GF_Mul (Top, Gen (0));
+         New_Reg (0) := Fhcss_GF.Mul (Top, Gen (0));
          for J in 1 .. RS_Parity - 1 loop
-            New_Reg (J) := Reg (J - 1) xor C_GF_Mul (Top, Gen (J));
+            New_Reg (J) := Reg (J - 1) xor Fhcss_GF.Mul (Top, Gen (J));
          end loop;
          Reg := New_Reg;
       end loop;
@@ -78,10 +70,10 @@ package body Fhcss_RS with SPARK_Mode is
       for I in 1 .. RS_Parity loop
          declare
             Acc  : Byte := 0;
-            Root : constant Byte := C_GF_Alpha (I);
+            Root : constant Byte := Fhcss_GF.Alpha (I);
          begin
             for J in 0 .. N - 1 loop
-               Acc := C_GF_Mul (Acc, Root) xor Codeword (J);
+               Acc := Fhcss_GF.Mul (Acc, Root) xor Codeword (J);
             end loop;
             S (I) := Acc;
             if Acc /= 0 then
@@ -104,11 +96,11 @@ package body Fhcss_RS with SPARK_Mode is
                return;
             end if;
             declare
-               Xp : constant Byte := C_GF_Alpha (Integer (N - 1 - Pos));
+               Xp : constant Byte := Fhcss_GF.Alpha (Integer (N - 1 - Pos));
             begin
                for J in reverse 1 .. Era_Deg + 1 loop
                   Era_Loc (J) :=
-                    Era_Loc (J) xor C_GF_Mul (Xp, Era_Loc (J - 1));
+                    Era_Loc (J) xor Fhcss_GF.Mul (Xp, Era_Loc (J - 1));
                end loop;
             end;
             Era_Deg := Era_Deg + 1;
@@ -122,7 +114,7 @@ package body Fhcss_RS with SPARK_Mode is
             Acc : Byte := 0;
          begin
             for K in 0 .. Era_Deg loop
-               Acc := Acc xor C_GF_Mul
+               Acc := Acc xor Fhcss_GF.Mul
                  (Era_Loc (K), S (Era_Deg + J - K));
             end loop;
             F_Syn (J) := Acc;
@@ -136,21 +128,21 @@ package body Fhcss_RS with SPARK_Mode is
          pragma Loop_Invariant (L <= Iter);
          D := F_Syn (Iter);
          for I in 1 .. L loop
-            D := D xor C_GF_Mul (C (I), F_Syn (Iter - I));
+            D := D xor Fhcss_GF.Mul (C (I), F_Syn (Iter - I));
          end loop;
          if D = 0 then
             if M_Shift <= RS_Parity then
                M_Shift := M_Shift + 1;
             end if;
          elsif 2 * L <= Iter - 1 then
-            Coef := C_GF_Mul (D, C_GF_Inv (B_Val));
+            Coef := Fhcss_GF.Mul (D, Fhcss_GF.Inv (B_Val));
             for I in 0 .. RS_Parity loop
                Tmp_C (I) := C (I);
             end loop;
             if M_Shift <= RS_Parity then
                for I in 0 .. RS_Parity - M_Shift loop
                   C (I + M_Shift) :=
-                    C (I + M_Shift) xor C_GF_Mul (Coef, B (I));
+                    C (I + M_Shift) xor Fhcss_GF.Mul (Coef, B (I));
                end loop;
             end if;
             L := Iter - L;
@@ -160,11 +152,11 @@ package body Fhcss_RS with SPARK_Mode is
             B_Val := D;
             M_Shift := 1;
          else
-            Coef := C_GF_Mul (D, C_GF_Inv (B_Val));
+            Coef := Fhcss_GF.Mul (D, Fhcss_GF.Inv (B_Val));
             if M_Shift <= RS_Parity then
                for I in 0 .. RS_Parity - M_Shift loop
                   C (I + M_Shift) :=
-                    C (I + M_Shift) xor C_GF_Mul (Coef, B (I));
+                    C (I + M_Shift) xor Fhcss_GF.Mul (Coef, B (I));
                end loop;
             end if;
             if M_Shift <= RS_Parity then
@@ -187,7 +179,7 @@ package body Fhcss_RS with SPARK_Mode is
          for J in 0 .. Era_Deg loop
             if I + J <= RS_Parity then
                Loc (I + J) :=
-                 Loc (I + J) xor C_GF_Mul (C (I), Era_Loc (J));
+                 Loc (I + J) xor Fhcss_GF.Mul (C (I), Era_Loc (J));
             end if;
          end loop;
       end loop;
@@ -197,14 +189,14 @@ package body Fhcss_RS with SPARK_Mode is
       for Pos in 0 .. N - 1 loop
          declare
             Expn : constant Natural := N - 1 - Pos;
-            X    : constant Byte := C_GF_Alpha (Integer (Expn));
-            Xi   : constant Byte := C_GF_Inv (X);
+            X    : constant Byte := Fhcss_GF.Alpha (Integer (Expn));
+            Xi   : constant Byte := Fhcss_GF.Inv (X);
             Val  : Byte := 0;
             Pw   : Byte := 1;
          begin
             for I in 0 .. Total_Deg loop
-               Val := Val xor C_GF_Mul (C (I), Pw);
-               Pw := C_GF_Mul (Pw, Xi);
+               Val := Val xor Fhcss_GF.Mul (C (I), Pw);
+               Pw := Fhcss_GF.Mul (Pw, Xi);
             end loop;
             if Val = 0 then
                if Count < RS_Parity then
@@ -225,7 +217,7 @@ package body Fhcss_RS with SPARK_Mode is
             Acc : Byte := 0;
          begin
             for J in 0 .. I loop
-               Acc := Acc xor C_GF_Mul (S (J + 1), C (I - J));
+               Acc := Acc xor Fhcss_GF.Mul (S (J + 1), C (I - J));
             end loop;
             Omega (I) := Acc;
          end;
@@ -250,26 +242,26 @@ package body Fhcss_RS with SPARK_Mode is
                if Pos < N then
                   declare
                      Expn : constant Natural := N - 1 - Pos;
-                     X    : constant Byte := C_GF_Alpha (Integer (Expn));
-                     Xi   : constant Byte := C_GF_Inv (X);
+                     X    : constant Byte := Fhcss_GF.Alpha (Integer (Expn));
+                     Xi   : constant Byte := Fhcss_GF.Inv (X);
                      Num  : Byte := 0;
                      Den  : Byte := 0;
                      Pw   : Byte := 1;
                   begin
                      for I in 0 .. RS_Parity - 1 loop
-                        Num := Num xor C_GF_Mul (Omega (I), Pw);
-                        Pw := C_GF_Mul (Pw, Xi);
+                        Num := Num xor Fhcss_GF.Mul (Omega (I), Pw);
+                        Pw := Fhcss_GF.Mul (Pw, Xi);
                      end loop;
                      Pw := 1;
                      for I in 0 .. RS_Parity - 1 loop
-                        Den := Den xor C_GF_Mul (Cder (I), Pw);
-                        Pw := C_GF_Mul (Pw, Xi);
+                        Den := Den xor Fhcss_GF.Mul (Cder (I), Pw);
+                        Pw := Fhcss_GF.Mul (Pw, Xi);
                      end loop;
                      if Den = 0 then
                         return;
                      end if;
                      Codeword (Pos) :=
-                       Codeword (Pos) xor C_GF_Mul (Num, C_GF_Inv (Den));
+                       Codeword (Pos) xor Fhcss_GF.Mul (Num, Fhcss_GF.Inv (Den));
                   end;
                else
                   return;
@@ -282,10 +274,10 @@ package body Fhcss_RS with SPARK_Mode is
       for I in 1 .. RS_Parity loop
          declare
             Acc  : Byte := 0;
-            Root : constant Byte := C_GF_Alpha (I);
+            Root : constant Byte := Fhcss_GF.Alpha (I);
          begin
             for J in 0 .. N - 1 loop
-               Acc := C_GF_Mul (Acc, Root) xor Codeword (J);
+               Acc := Fhcss_GF.Mul (Acc, Root) xor Codeword (J);
             end loop;
             if Acc /= 0 then
                return;
