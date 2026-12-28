@@ -57,6 +57,8 @@ package body Fhcss_Decoder with SPARK_Mode is
       P_Buf      : Byte_Array (0 .. Max_Payload - 1);
       Target     : Payload_Symbol_Count;
       Avg        : Float;
+      Passes     : Natural := 0;
+      Needed     : constant Natural := (3 * Preamble_Symbols) / 4;
    begin
       Progress := False;
       case State.Mode is
@@ -70,15 +72,20 @@ package body Fhcss_Decoder with SPARK_Mode is
                   return;
                end if;
                Ok := True;
+               Passes := 1;
                for K in 1 .. Preamble_Symbols - 1 loop
+                  pragma Loop_Invariant
+                    (Passes >= 1 and Passes <= K + 1);
                   if Corr_Metric (State.Buf,
                                   State.Pos + K * Symbol_Samples,
-                                  False) <= Threshold_Verify
+                                  False) > Threshold_Verify
                   then
-                     Ok := False;
-                     exit;
+                     Passes := Passes + 1;
                   end if;
                end loop;
+               if Passes < Needed then
+                  Ok := False;
+               end if;
                if Ok then
                   Refined := Refine_Sync (State.Buf, State.Pos);
                   for K in 0 .. Sfd_Symbols - 1 loop

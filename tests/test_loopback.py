@@ -21,6 +21,10 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PAYLOAD = "SPARK Acoustic Test"
+PREAMBLE_SYMBOLS = 32
+SFD_SYMBOLS = 2
+HEADER_SYMBOLS = 4
+PAYLOAD_SYMBOL_START = PREAMBLE_SYMBOLS + SFD_SYMBOLS + HEADER_SYMBOLS
 
 
 def modem_bin() -> str:
@@ -163,8 +167,8 @@ def test_rs_corrects_symbol_errors(tmp_path: Path) -> None:
     tx = run_modem("--tx-text", text, "--out-wav", str(tx_wav), "--json")
     assert tx.returncode == 0, tx.stderr
 
-    # Frame symbols: 8 preamble + 2 SFD + 4 header = 14, then 2 symbols/byte.
-    zero_symbols(tx_wav, rx_wav, 14 + 2 * 5, 2)
+    # Frame symbols: 32 preamble + 2 SFD + 4 header, then 2 symbols/byte.
+    zero_symbols(tx_wav, rx_wav, PAYLOAD_SYMBOL_START + 2 * 5, 2)
     rx = run_modem("--rx-wav", str(rx_wav), "--json")
     assert rx.returncode == 0, rx.stderr
     events = parse_events(rx.stdout)
@@ -181,7 +185,7 @@ def test_rs_rejects_too_many_errors(tmp_path: Path) -> None:
     assert tx.returncode == 0, tx.stderr
 
     # Zero 40 payload symbols: 20 byte errors, beyond the RS limit of 16.
-    zero_symbols(tx_wav, rx_wav, 14, 40)
+    zero_symbols(tx_wav, rx_wav, PAYLOAD_SYMBOL_START, 40)
     rx = run_modem("--rx-wav", str(rx_wav), "--json")
     assert rx.returncode == 0, rx.stderr
     events = parse_events(rx.stdout)

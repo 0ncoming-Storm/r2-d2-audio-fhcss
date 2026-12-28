@@ -21,6 +21,10 @@ alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
 uv run --project tui --with pytest pytest tests/test_loopback.py -q
 ```
 
+Preamble: 32 up-chirps (512 ms) followed by 2 down-chirps for sync. The lock
+detector accepts at least 24 of the 32 preamble chirps before checking the
+sync word.
+
 Payload protection: shortened Reed–Solomon over GF(256), 32 parity bytes
 (corrects up to 16 byte errors), followed by CRC16 detection. No Hamming
 code is used.
@@ -47,7 +51,12 @@ Audio is 48 kHz, 16-bit mono PCM via PulseAudio (`pa_simple`).
 uv run --project tui python tui/droidchat.py
 ```
 
-The client starts `fhcss_modem --listen --json` as a subprocess. Enter sends
-a message (half-duplex squelch stops the listener during transmit), `Ctrl+S`
-changes the hopping seed, and `Ctrl+Q` / `Ctrl+C` exits cleanly. Set
-`FHCSS_MODEM_BIN` to point at another modem binary.
+The client starts `fhcss_modem --listen --json` as a subprocess. It shows a
+live receiver info line (state, active channel, SNR, lock/error counters),
+and an 8-row input meter for the 2–4, 4–6, … 16–18 kHz bands in dBFS RMS.
+Enter sends a message (half-duplex squelch stops the listener during
+transmit), `Ctrl+S` changes the hopping seed, and `Ctrl+Q` / `Ctrl+C` exits
+cleanly. Set `FHCSS_MODEM_BIN` to point at another modem binary.
+
+`--listen --json` emits a `levels` event about five times per second with
+`state`, `channel`, `snr`, `rms`, `peak`, and the eight `levels` in dBFS.

@@ -2,8 +2,9 @@
 """DroidChat: Textual chat client for the FH-CSS acoustic modem.
 
 Runs `fhcss_modem --listen --json` as a subprocess, shows received and
-transmitted messages in a scrolling log, and plays outgoing messages through
-PulseAudio.  The listener is stopped while transmitting (half-duplex squelch).
+transmitted messages in a scrolling log, displays live receiver state and
+per-band microphone levels, and plays outgoing messages through PulseAudio.
+The listener is stopped while transmitting (half-duplex squelch).
 """
 
 from __future__ import annotations
@@ -28,6 +29,24 @@ from textual.widgets import Input, RichLog, Static
 APP_TITLE = "DroidChat"
 DEFAULT_SEED = "0xACE1"
 MAX_MESSAGE = 128
+
+# Frame format constants from fhcss_types.ads / fhcss_framing.adb.
+PREAMBLE_SYMBOLS = 32
+SFD_SYMBOLS = 2
+HEADER_SYMBOLS = 4
+RS_PARITY = 32
+SYMBOL_MS = 16
+BAND_COUNT = 8
+METER_WIDTH = 24
+METER_MIN_DB = -90.0
+
+STATE_LABELS = {
+    "searching": "searching",
+    "locked": "locked, reading header",
+    "header": "receiving header",
+    "payload": "receiving payload",
+    "tx": "TX (mic off)",
+}
 
 
 def find_modem_bin() -> str:
@@ -87,6 +106,19 @@ def normalize_seed(text: str) -> str:
     return f"0x{value:04X}"
 
 
+def band_label(index: int) -> str:
+    lo = 2 + 2 * index
+    hi = lo + 2
+    return f"{lo:2d}-{hi:2d} kHz"
+
+
+def _number(event: dict, key: str) -> Optional[float]:
+    value = event.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
 class SeedScreen(ModalScreen[Optional[str]]):
     """Modal dialog to change the hopping seed."""
 
@@ -132,6 +164,12 @@ class DroidChatApp(App[None]):
     #bar { height: 1; padding: 0 1; background: #182028; }
     #seed-label { width: auto; color: #f2c46d; }
     #status-label { width: 1fr; content-align: right middle; color: #8ee68e; }
+    #info { height: 2; padding: 0 1; color: #9fb0c0; background: #12181e; }
+    #spectrum {
+        height: 12; border: round #2c3e50; padding: 0 1; margin: 0 1;
+    }
+    #levels-title { height: 1; color: #7fd1ff; text-style: bold; }
+    .level-row { height: 1; }
     #log { height: 1fr; border: round #2c3e50; padding: 0 1; margin: 0 1; }
     #msg { margin: 0 1; }
     #hints { height: 1; padding: 0 1; color: #6b7c8f; }
@@ -161,12 +199,34 @@ class DroidChatApp(App[None]):
         self._modem_bin: Optional[str] = None
         self._log_handle: Optional[RichLog] = None
 
+        # Live diagnostics shown above the log.
+        self._levels: list[float] = [METER_MIN_DB - 50.0] * BAND_COUNT
+        self._rms_db: Optional[float] = None
+        self._peak_db: Optional[float] = None
+        self._rx_state = "starting"
+        self._active_channel: Optional[int] = None
+        self._live_snr: Optional[float] = None
+        self._locks = 0
+        self._header_errors = 0
+        self._payload_errors = 0
+        self._rx_count = 0
+        self._last_rx_snr: Optional[float] = None
+        self._last_rx_fec = 0
+
     # ------------------------------------------------------------------ UI
     def compose(self) -> ComposeResult:
         yield Static(APP_TITLE + " — FH-CSS acoustic modem", id="title")
         with Horizontal(id="bar"):
             yield Static("", id="seed-label")
             yield Static("", id="status-label")
+        yield Static("", id="info")
+        with Vertical(id="spectrum"):
+            yield Static(
+                "INPUT BANDS — 2 to 18 kHz, dBFS RMS, 32 DFT bins per band",
+                id="levels-title",
+            )
+            for index in range(BAND_COUNT):
+                yield Static("", id=f"level-{index}", classes="level-row")
         yield RichLog(id="log", markup=True, wrap=True, highlight=False)
         yield Input(
             placeholder=f"Message (max {MAX_MESSAGE} bytes) — Enter to send",
@@ -179,6 +239,8 @@ class DroidChatApp(App[None]):
     async def on_mount(self) -> None:
         self._log_handle = self.query_one("#log", RichLog)
         self._refresh_header("starting")
+        self._render_info()
+        self._render_levels()
         self._log("STATS", f"seed {self.seed}")
         try:
             self._modem_bin = find_modem_bin()
@@ -193,6 +255,8 @@ class DroidChatApp(App[None]):
 
     # ------------------------------------------------------------ helpers
     def _log(self, tag: str, text: str) -> None:
+        if self._log_handle is None:
+            return
         styles = {
             "TX": "bold cyan",
             "RX": "bold green",
@@ -216,10 +280,114 @@ class DroidChatApp(App[None]):
     def _set_status(self, text: str, error: bool = False) -> None:
         try:
             lbl = self.query_one("#status-label", Static)
-            color = "red" if error else ("#f2c46d" if "TX" in text else "#8ee68e")
+            if error:
+                color = "red"
+            elif "TX" in text:
+                color = "#f2c46d"
+            elif "header" in text or "payload" in text or "receiving" in text:
+                color = "#7fd1ff"
+            else:
+                color = "#8ee68e"
             lbl.update(f"[{color}]{escape(text)}[/]")
         except Exception:
             pass
+
+    def _render_info(self) -> None:
+        try:
+            lbl = self.query_one("#info", Static)
+        except Exception:
+            return
+        state = STATE_LABELS.get(self._rx_state, self._rx_state)
+        if self._active_channel is None:
+            ch_txt = "--"
+        else:
+            ch = self._active_channel
+            ch_txt = f"{ch} ({band_label(ch)})"
+        if self._live_snr is None:
+            snr_txt = "--"
+        else:
+            snr_txt = f"{self._live_snr:.1f} dB"
+        rms_txt = "--" if self._rms_db is None else f"{self._rms_db:.1f} dBFS"
+        peak_txt = "--" if self._peak_db is None else f"{self._peak_db:.1f} dBFS"
+        last_snr = "--" if self._last_rx_snr is None else f"{self._last_rx_snr:.1f} dB"
+        line1 = (
+            f"[bold]state[/] {escape(state)}  [bold]ch[/] {escape(ch_txt)}  "
+            f"[bold]SNR[/] {escape(snr_txt)}  [bold]locks[/] {self._locks}  "
+            f"[bold]hdr err[/] {self._header_errors}  "
+            f"[bold]crc err[/] {self._payload_errors}  "
+            f"[bold]rx[/] {self._rx_count}"
+        )
+        line2 = (
+            f"[bold]input[/] RMS {escape(rms_txt)}  peak {escape(peak_txt)}  "
+            f"[bold]last RX[/] SNR {escape(last_snr)}  "
+            f"FEC {self._last_rx_fec}"
+        )
+        lbl.update(line1 + "\n" + line2)
+
+    def _render_levels(self) -> None:
+        active = (
+            self._active_channel
+            if self._rx_state in ("header", "payload", "locked")
+            else None
+        )
+        for index in range(BAND_COUNT):
+            try:
+                row = self.query_one(f"#level-{index}", Static)
+            except Exception:
+                continue
+            db = self._levels[index] if index < len(self._levels) else None
+            if db is None:
+                db = METER_MIN_DB - 50.0
+            norm = (db - METER_MIN_DB) / (0.0 - METER_MIN_DB)
+            norm = max(0.0, min(1.0, norm))
+            filled = int(round(norm * METER_WIDTH))
+            bar = "█" * filled + "░" * (METER_WIDTH - filled)
+            if db >= -12.0:
+                color = "#ff6b6b"
+            elif db >= -30.0:
+                color = "#f2c46d"
+            elif db >= -55.0:
+                color = "#8ee68e"
+            else:
+                color = "#4a6070"
+            marker = "[bold yellow]RX[/]" if active == index else "  "
+            row.update(
+                f"{marker} [cyan]Ch {index} {band_label(index)}[/]  "
+                f"[{color}]{db:6.1f} dB[/]  [{color}]{bar}[/]"
+            )
+
+    def _apply_levels(self, event: dict) -> None:
+        levels = event.get("levels")
+        if isinstance(levels, list):
+            vals: list[float] = []
+            for item in levels[:BAND_COUNT]:
+                if isinstance(item, (int, float)) and not isinstance(item, bool):
+                    vals.append(float(item))
+                else:
+                    vals.append(METER_MIN_DB - 50.0)
+            while len(vals) < BAND_COUNT:
+                vals.append(METER_MIN_DB - 50.0)
+            self._levels = vals
+        self._rms_db = _number(event, "rms")
+        self._peak_db = _number(event, "peak")
+        raw_state = event.get("state")
+        if isinstance(raw_state, str) and raw_state:
+            self._rx_state = raw_state
+        ch = event.get("channel")
+        if isinstance(ch, int) and not isinstance(ch, bool) and 0 <= ch < BAND_COUNT:
+            self._active_channel = ch
+        else:
+            self._active_channel = None
+        self._live_snr = _number(event, "snr")
+        self._render_info()
+        self._render_levels()
+        if not self._tx_busy:
+            if self._rx_state == "header":
+                self._set_status("receiving header")
+            elif self._rx_state == "payload":
+                self._set_status("receiving payload")
+            elif self._rx_state == "searching":
+                self._set_status("listening")
 
     # ----------------------------------------------------------- listener
     async def _start_listener(self) -> None:
@@ -248,6 +416,11 @@ class DroidChatApp(App[None]):
             asyncio.create_task(self._read_stdout(proc)),
             asyncio.create_task(self._read_stderr(proc)),
         ]
+        self._rx_state = "searching"
+        self._active_channel = None
+        self._live_snr = None
+        self._render_info()
+        self._render_levels()
         self._set_status("listening")
 
     async def _stop_listener(self) -> None:
@@ -311,31 +484,84 @@ class DroidChatApp(App[None]):
             raise
 
     def _handle_event(self, event: dict) -> None:
+        kind = event.get("type")
+        if kind == "levels":
+            if not self._tx_busy:
+                self._apply_levels(event)
+            return
         if self._tx_busy:
             return  # squelched during TX
-        kind = event.get("type")
         if kind == "rx":
             payload = event.get("payload", "")
             snr = event.get("snr")
             corrected = event.get("fec_corrected", 0)
             size = event.get("bytes", len(payload))
-            detail = f"SNR {snr:.1f} dB, {size} B, {corrected} FEC" if isinstance(snr, (int, float)) else f"{size} B"
+            hexstr = event.get("payload_hex", "")
+            self._rx_count += 1
+            if isinstance(snr, (int, float)) and not isinstance(snr, bool):
+                self._last_rx_snr = float(snr)
+                snr_txt = f"{self._last_rx_snr:.1f} dB"
+            else:
+                snr_txt = "--"
+                self._last_rx_snr = None
+            self._last_rx_fec = int(corrected) if isinstance(corrected, int) else 0
+            detail = f"SNR {snr_txt}, {size} B, RS corrected {self._last_rx_fec}"
             self._log("RX", f"{payload}  ({detail})")
+            if hexstr:
+                self._log("STATS", f"rx hex {hexstr}")
+            self._rx_state = "searching"
+            self._active_channel = None
+            self._live_snr = None
+            self._render_info()
+            self._render_levels()
             self._set_status("listening")
         elif kind == "status":
             msg = str(event.get("msg", ""))
             if msg == "listening":
+                self._rx_state = "searching"
+                self._active_channel = None
+                self._live_snr = None
+                self._render_info()
+                self._render_levels()
                 self._set_status("listening")
             elif msg == "PREAMBLE LOCKED":
-                self._log("STATS", "preamble locked — receiving")
-                self._set_status("receiving")
+                self._locks += 1
+                self._rx_state = "locked"
+                self._log(
+                    "STATS",
+                    f"preamble locked (lock {self._locks}) — receiving header",
+                )
+                self._render_info()
+                self._set_status("receiving header")
             elif msg == "header CRC error":
-                self._log("STATS", "header CRC error (wrong seed or noise?)")
+                self._header_errors += 1
+                self._rx_state = "searching"
+                self._active_channel = None
+                self._live_snr = None
+                self._log(
+                    "STATS",
+                    f"header CRC error ({self._header_errors}) — check seed, "
+                    "volume, and band levels",
+                )
+                self._render_info()
+                self._render_levels()
                 self._set_status("listening")
             elif msg == "payload CRC error":
-                self._log("STATS", "payload CRC error (frame dropped)")
+                self._payload_errors += 1
+                self._rx_state = "searching"
+                self._active_channel = None
+                self._live_snr = None
+                self._log(
+                    "STATS",
+                    f"payload CRC error ({self._payload_errors}) — frame dropped "
+                    "after RS/CRC check",
+                )
+                self._render_info()
+                self._render_levels()
                 self._set_status("listening")
             elif msg == "rx complete":
+                self._rx_state = "searching"
+                self._render_info()
                 self._set_status("listening")
             else:
                 self._log("STATS", msg)
@@ -351,7 +577,8 @@ class DroidChatApp(App[None]):
             return
         if not text:
             return
-        if len(text.encode("utf-8")) > MAX_MESSAGE:
+        payload_bytes = text.encode("utf-8")
+        if len(payload_bytes) > MAX_MESSAGE:
             self._log("ERR", f"message too long (max {MAX_MESSAGE} bytes)")
             return
         if self._modem_bin is None:
@@ -364,9 +591,31 @@ class DroidChatApp(App[None]):
         self._refresh_header()
         self._set_status("TX — squelched")
 
+        symbols = (
+            PREAMBLE_SYMBOLS
+            + SFD_SYMBOLS
+            + HEADER_SYMBOLS
+            + 2 * (len(payload_bytes) + 2 + RS_PARITY)
+        )
+        duration = symbols * SYMBOL_MS / 1000.0
+        self._log("TX", text)
+        self._log(
+            "STATS",
+            f"TX {len(payload_bytes)} B, {symbols} symbols, {duration:.2f} s, "
+            f"seed {self.seed}",
+        )
+
         # Half-duplex squelch: release the microphone before keying the speaker.
         await self._stop_listener()
-        self._log("TX", text)
+        self._rx_state = "tx"
+        self._active_channel = None
+        self._live_snr = None
+        self._rms_db = None
+        self._peak_db = None
+        self._levels = [METER_MIN_DB - 50.0] * BAND_COUNT
+        self._render_info()
+        self._render_levels()
+        tx_started = time.monotonic()
         try:
             proc = await asyncio.create_subprocess_exec(
                 self._modem_bin,
@@ -386,14 +635,8 @@ class DroidChatApp(App[None]):
                 ).strip()
                 self._log("ERR", f"TX failed (exit {proc.returncode}): {detail}")
             else:
-                for line in out.decode("utf-8", errors="replace").splitlines():
-                    try:
-                        ev = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if ev.get("type") == "status" and ev.get("msg") == "playback complete":
-                        pass
-                self._log("STATS", "TX playback complete")
+                elapsed = time.monotonic() - tx_started
+                self._log("STATS", f"TX playback complete ({elapsed:.2f} s)")
         except OSError as exc:
             self._log("ERR", f"cannot start modem: {exc}")
         finally:

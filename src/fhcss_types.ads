@@ -9,7 +9,7 @@ package Fhcss_Types with SPARK_Mode is
    Symbol_Alphabet     : constant := 16;
    Symbol_Samples      : constant := 768;
    Symbol_Duration_Ms  : constant := 16;
-   Preamble_Symbols    : constant := 8;
+   Preamble_Symbols    : constant := 32;
    Sfd_Symbols         : constant := 2;
    Header_Symbols      : constant := 4;
    Sync_Symbols        : constant := Preamble_Symbols + Sfd_Symbols;

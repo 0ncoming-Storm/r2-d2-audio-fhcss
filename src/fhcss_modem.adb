@@ -14,6 +14,7 @@ with Fhcss_Types; use Fhcss_Types;
 with Fhcss_Framing;
 with Fhcss_Dsp;
 with Fhcss_Decoder;
+with Fhcss_Levels;
 with Fhcss_Wav;
 with Fhcss_Pulse;
 
@@ -22,6 +23,7 @@ procedure Fhcss_Modem is
      (Long_Float);
    use type Ada.Streams.Stream_Element_Offset;
    use type Ada.Streams.Stream_Element;
+   use type Fhcss_Decoder.Decoder_Mode;
 
    Seed  : Word16 := Default_Seed;
    Json  : Boolean := False;
@@ -152,6 +154,56 @@ procedure Fhcss_Modem is
             end case;
       end case;
    end Emit_Event;
+
+   function Mode_Name (M : Fhcss_Decoder.Decoder_Mode) return String is
+   begin
+      case M is
+         when Fhcss_Decoder.Searching =>
+            return "searching";
+         when Fhcss_Decoder.Receiving_Header =>
+            return "header";
+         when Fhcss_Decoder.Receiving_Payload =>
+            return "payload";
+      end case;
+   end Mode_Name;
+
+   procedure Emit_Levels (State   : Fhcss_Decoder.Decoder_State;
+                          Levels  : Fhcss_Levels.Level_Array;
+                          Rms_Db  : Long_Float;
+                          Peak_Db : Long_Float) is
+      Ch_Txt  : Unbounded_String := To_Unbounded_String ("null");
+      Snr_Txt : Unbounded_String := To_Unbounded_String ("null");
+      L_Txt   : Unbounded_String := Null_Unbounded_String;
+      State_Txt : constant String := Mode_Name (State.Mode);
+   begin
+      if not Json then
+         return;
+      end if;
+      if State.Mode = Fhcss_Decoder.Receiving_Header
+        or else State.Mode = Fhcss_Decoder.Receiving_Payload
+      then
+         Ch_Txt := To_Unbounded_String
+           (Trimmed_Image (Natural (State.Hop.Prev)));
+         if State.Snr_Count > 0 then
+            Snr_Txt := To_Unbounded_String
+              (Format_2 (Ratio_To_Db
+                 (State.Snr_Sum / Float (State.Snr_Count))));
+         end if;
+      end if;
+      for C in Channel_Index loop
+         if C > 0 then
+            Append (L_Txt, ", ");
+         end if;
+         Append (L_Txt, Format_2 (Levels (C)));
+      end loop;
+      Put_Line ("{""type"": ""levels"", ""state"": """ & State_Txt
+                & """, ""channel"": " & To_String (Ch_Txt)
+                & ", ""snr"": " & To_String (Snr_Txt)
+                & ", ""rms"": " & Format_2 (Rms_Db)
+                & ", ""peak"": " & Format_2 (Peak_Db)
+                & ", ""levels"": [" & To_String (L_Txt) & "]}");
+      Ada.Text_IO.Flush (Standard_Output);
+   end Emit_Levels;
 
    function Parse_Seed (S : String) return Word16 is
       V : Natural := 0;
@@ -315,6 +367,10 @@ procedure Fhcss_Modem is
       Handle      : System.Address := System.Null_Address;
       Chunk       : Sample_Array (0 .. Fhcss_Decoder.Feed_Chunk_Max - 1)
         := (others => 0.0);
+      Chunk_Count : Natural := 0;
+      Levels      : Fhcss_Levels.Level_Array;
+      Rms_Db      : Long_Float;
+      Peak_Db     : Long_Float;
    begin
       Fhcss_Pulse.Open_Record (Handle);
       Fhcss_Decoder.Init (State, Seed);
@@ -325,6 +381,14 @@ procedure Fhcss_Modem is
          for E in 1 .. Event_Count loop
             Emit_Event (Events (E));
          end loop;
+         Chunk_Count := Chunk_Count + 1;
+         if Chunk_Count = 1 or else Chunk_Count mod 2 = 0 then
+            Fhcss_Levels.Measure
+              (Chunk (Fhcss_Decoder.Feed_Chunk_Max - Symbol_Samples
+                      .. Fhcss_Decoder.Feed_Chunk_Max - 1),
+               Levels, Rms_Db, Peak_Db);
+            Emit_Levels (State, Levels, Rms_Db, Peak_Db);
+         end if;
       end loop;
    end Do_Listen;
 
