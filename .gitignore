@@ -1,0 +1,15 @@
+/obj/
+/bin/
+/gnatprove/
+/alire/
+/config/
+.venv/
+__pycache__/
+dist/
+build/
+*.o
+*.ali
+*.pyc
+tui/.venv/
+tui/build/
+tui/dist/
