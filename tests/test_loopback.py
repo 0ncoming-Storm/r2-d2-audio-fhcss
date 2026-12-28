@@ -24,7 +24,9 @@ PAYLOAD = "SPARK Acoustic Test"
 PREAMBLE_SYMBOLS = 32
 SFD_SYMBOLS = 2
 HEADER_SYMBOLS = 4
-PAYLOAD_SYMBOL_START = PREAMBLE_SYMBOLS + SFD_SYMBOLS + HEADER_SYMBOLS
+HEADER_REPETITIONS = 3
+HEADER_WIRE_SYMBOLS = HEADER_SYMBOLS * HEADER_REPETITIONS
+PAYLOAD_SYMBOL_START = PREAMBLE_SYMBOLS + SFD_SYMBOLS + HEADER_WIRE_SYMBOLS
 SYMBOL_SAMPLES = 1536
 
 
@@ -168,7 +170,7 @@ def test_rs_corrects_symbol_errors(tmp_path: Path) -> None:
     tx = run_modem("--tx-text", text, "--out-wav", str(tx_wav), "--json")
     assert tx.returncode == 0, tx.stderr
 
-    # Frame symbols: 32 preamble + 2 SFD + 4 header, then 2 symbols/byte.
+    # Frame symbols: 32 preamble + 2 SFD + 12 header, then 2 symbols/byte.
     zero_symbols(tx_wav, rx_wav, PAYLOAD_SYMBOL_START + 2 * 5, 2)
     rx = run_modem("--rx-wav", str(rx_wav), "--json")
     assert rx.returncode == 0, rx.stderr
@@ -193,6 +195,24 @@ def test_rs_rejects_too_many_errors(tmp_path: Path) -> None:
     assert not any(ev.get("type") == "rx" for ev in events)
     assert any(
         ev.get("type") == "status" and ev.get("msg") == "payload CRC error"
+        for ev in events
+    )
+
+
+def test_header_survives_missing_copy(tmp_path: Path) -> None:
+    tx_wav = tmp_path / "hdr_tx.wav"
+    rx_wav = tmp_path / "hdr_rx.wav"
+    tx = run_modem("--tx-text", PAYLOAD, "--out-wav", str(tx_wav), "--json")
+    assert tx.returncode == 0, tx.stderr
+
+    # The header is sent three times on channel 0. Zero the first copy of all
+    # four header nibbles; majority vote must recover the header.
+    zero_symbols(tx_wav, rx_wav, PREAMBLE_SYMBOLS + SFD_SYMBOLS, HEADER_SYMBOLS)
+    rx = run_modem("--rx-wav", str(rx_wav), "--json")
+    assert rx.returncode == 0, rx.stderr
+    events = parse_events(rx.stdout)
+    assert any(
+        ev.get("type") == "rx" and ev.get("payload") == PAYLOAD
         for ev in events
     )
 

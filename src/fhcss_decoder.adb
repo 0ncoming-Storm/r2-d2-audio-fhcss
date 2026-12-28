@@ -126,18 +126,17 @@ package body Fhcss_Decoder with SPARK_Mode is
             if State.Pos + Symbol_Samples > State.Len then
                return;
             end if;
-            Next (State.Hop, Ch);
-            Demodulate (State.Buf, State.Pos, Ch, Nib, Ratio);
+            Demodulate (State.Buf, State.Pos, 0, Nib, Ratio);
             State.Hdr (State.Hdr_Index) := Nib;
             State.Pos := State.Pos + Symbol_Samples;
-            if State.Snr_Count < Max_Payload_Symbols + Header_Symbols then
+            if State.Snr_Count < Max_Payload_Symbols + Header_Wire_Symbols then
                State.Snr_Count := State.Snr_Count + 1;
                if State.Snr_Sum <= 4.0E8 then
                   State.Snr_Sum := State.Snr_Sum + Ratio;
                end if;
             end if;
-            if State.Hdr_Index = Header_Symbols - 1 then
-               Decode_Header (State.Hdr (0 .. Header_Symbols - 1),
+            if State.Hdr_Index = Header_Wire_Symbols - 1 then
+               Decode_Header (State.Hdr (0 .. Header_Wire_Symbols - 1),
                               P_Length, Valid);
                if Valid then
                   State.Pay_Length := P_Length;
@@ -155,8 +154,7 @@ package body Fhcss_Decoder with SPARK_Mode is
                end if;
                State.Hdr_Index := 0;
             else
-               State.Hdr_Index :=
-                 (State.Hdr_Index + 1) mod (Header_Symbols + 1);
+               State.Hdr_Index := State.Hdr_Index + 1;
             end if;
             Progress := True;
 
@@ -168,7 +166,7 @@ package body Fhcss_Decoder with SPARK_Mode is
             Demodulate (State.Buf, State.Pos, Ch, Nib, Ratio);
             State.Pay_Nibs (State.Pay_Index) := Nib;
             State.Pos := State.Pos + Symbol_Samples;
-            if State.Snr_Count < Max_Payload_Symbols + Header_Symbols then
+            if State.Snr_Count < Max_Payload_Symbols + Header_Wire_Symbols then
                State.Snr_Count := State.Snr_Count + 1;
                if State.Snr_Sum <= 4.0E8 then
                   State.Snr_Sum := State.Snr_Sum + Ratio;

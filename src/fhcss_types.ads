@@ -5,13 +5,15 @@ package Fhcss_Types with SPARK_Mode is
    Sample_Rate         : constant := 48_000;
    Bandwidth           : constant := 1_000;
    Base_Frequency      : constant := 625;
-   Channel_Count       : constant := 5;
+   Channel_Count       : constant := 3;
    Symbol_Alphabet     : constant := 16;
    Symbol_Samples      : constant := 1536;
    Symbol_Duration_Ms  : constant := 32;
    Preamble_Symbols    : constant := 32;
    Sfd_Symbols         : constant := 2;
    Header_Symbols      : constant := 4;
+   Header_Repetitions  : constant := 3;
+   Header_Wire_Symbols : constant := Header_Symbols * Header_Repetitions;
    Sync_Symbols        : constant := Preamble_Symbols + Sfd_Symbols;
    Max_Payload         : constant := 128;
    RS_Parity           : constant := 32;
@@ -20,7 +22,7 @@ package Fhcss_Types with SPARK_Mode is
    Max_Codeword        : constant := Max_Data_Bytes + RS_Parity;
    Max_Payload_Symbols : constant := 2 * Max_Codeword;
    Max_Frame_Symbols   : constant :=
-     Sync_Symbols + Header_Symbols + Max_Payload_Symbols;
+     Sync_Symbols + Header_Wire_Symbols + Max_Payload_Symbols;
    Default_Seed        : constant := 16#ACE1#;
    Signal_Amplitude    : constant := 0.7;
    Taper_Samples       : constant := 19;
@@ -39,7 +41,9 @@ package Fhcss_Types with SPARK_Mode is
    subtype Payload_Length is Natural range 0 .. Max_Payload;
    subtype Payload_Symbol_Count is Natural range 2 * (RS_Parity + 2)
      .. Max_Payload_Symbols;
-   subtype Frame_Count is Natural range 21 .. Max_Frame_Symbols;
+   subtype Frame_Count is Natural range
+     Sync_Symbols + Header_Wire_Symbols + 2 * (RS_Parity + 2)
+     .. Max_Frame_Symbols;
 
    type Complex is record
       Re : Complex_Component;

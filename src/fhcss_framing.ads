@@ -19,7 +19,7 @@ package Fhcss_Framing with SPARK_Mode is
    procedure Decode_Header (Nibs   : Nibble_Array;
                             Length : out Payload_Length;
                             Valid  : out Boolean)
-     with Pre => Nibs'First = 0 and Nibs'Length >= Header_Symbols;
+     with Pre => Nibs'First = 0 and Nibs'Length >= Header_Wire_Symbols;
 
    procedure Decode_Payload (Symbols   : Nibble_Array;
                              Length    : Payload_Length;

@@ -83,7 +83,7 @@ package body Fhcss_Framing with SPARK_Mode is
       Parity   : Byte_Array (0 .. RS_Parity - 1) := (others => 0);
       N_Bytes  : constant Natural := Len + 2 + RS_Parity;
       N_Syms   : constant Payload_Symbol_Count := Payload_Symbols_For (Len);
-      Hdr      : constant Nibble_Array (0 .. 3) :=
+      Hdr      : constant Nibble_Array (0 .. Header_Symbols - 1) :=
         (Hi_Nibble (Len_Byte), Lo_Nibble (Len_Byte),
          Hi_Nibble (Crc8_Val), Lo_Nibble (Crc8_Val));
       Ch       : Channel_Index;
@@ -98,10 +98,12 @@ package body Fhcss_Framing with SPARK_Mode is
            (Channel => 0, Value => 0, Down => True);
       end loop;
 
-      for K in 0 .. Header_Symbols - 1 loop
-         Next (H, Ch);
-         Frame (Sync_Symbols + K) :=
-           (Channel => Ch, Value => Gray (Hdr (K)), Down => False);
+      --  Header symbols repeat on channel 0 for robustness.
+      for R in 0 .. Header_Repetitions - 1 loop
+         for K in 0 .. Header_Symbols - 1 loop
+            Frame (Sync_Symbols + R * Header_Symbols + K) :=
+              (Channel => 0, Value => Gray (Hdr (K)), Down => False);
+         end loop;
       end loop;
 
       for I in 0 .. Len - 1 loop
@@ -128,27 +130,48 @@ package body Fhcss_Framing with SPARK_Mode is
                else Lo_Nibble (Code_Buf (Byte_Idx)));
          begin
             Next (H, Ch);
-            Frame (Sync_Symbols + Header_Symbols + Sym) :=
+            Frame (Sync_Symbols + Header_Wire_Symbols + Sym) :=
               (Channel => Ch, Value => Gray (V), Down => False);
          end;
       end loop;
 
-      Count := Frame_Count (Sync_Symbols + Header_Symbols + N_Syms);
+      Count := Frame_Count (Sync_Symbols + Header_Wire_Symbols + N_Syms);
    end Build_Frame;
 
    procedure Decode_Header (Nibs   : Nibble_Array;
                             Length : out Payload_Length;
                             Valid  : out Boolean) is
-      L   : constant Natural := Nibs (0) * 16 + Nibs (1);
-      C   : constant Natural := Nibs (2) * 16 + Nibs (3);
-      Exp : Byte;
+      Vote        : Nibble_Array (0 .. Header_Symbols - 1) := (others => 0);
+      A, B, C     : Nibble;
+      Majority_Ok : Boolean := True;
+      L           : Natural := 0;
+      Crc_Val     : Natural := 0;
+      Exp         : Byte;
    begin
       Length := 0;
       Valid := False;
+      for K in 0 .. Header_Symbols - 1 loop
+         A := Nibs (K);
+         B := Nibs (K + Header_Symbols);
+         C := Nibs (K + 2 * Header_Symbols);
+         if A = B or else A = C then
+            Vote (K) := A;
+         elsif B = C then
+            Vote (K) := B;
+         else
+            Majority_Ok := False;
+         end if;
+      end loop;
+      if not Majority_Ok then
+         return;
+      end if;
+      L := Natural (Vote (0)) * 16 + Natural (Vote (1));
+      Crc_Val := Natural (Vote (2)) * 16 + Natural (Vote (3));
       if L <= Max_Payload then
+         pragma Assert (L <= Max_Payload);
          Exp := CRC8_Byte (0, Byte (L));
-         if C = Natural (Exp) then
-            Length := L;
+         if Crc_Val = Natural (Exp) then
+            Length := Payload_Length (L);
             Valid := True;
          end if;
       end if;

@@ -21,9 +21,9 @@ alr exec -- gnatprove -P fhcss_modem.gpr --level=4 -j 8
 uv run --project tui --with pytest pytest tests/test_loopback.py -q
 ```
 
-Frequency plan: 5 channels of 1 kHz each from 625 Hz to 5625 Hz
-(625–1625, 1625–2625, 2625–3625, 3625–4625, 4625–5625 Hz). The preamble
-and sync use channel 0.
+Frequency plan: 3 channels of 1 kHz each from 625 Hz to 3625 Hz
+(625–1625, 1625–2625, 2625–3625 Hz). The preamble, sync, and header use
+channel 0; only the payload hops between the three lower bands.
 
 Modulation: 16-ary chirp symbols, 32 ms each (1536 samples at 48 kHz), which
 gives 125 bit/s raw bit rate. Slower symbols add energy per chirp for better
@@ -32,6 +32,10 @@ reception over speakers and microphones.
 Preamble: 32 up-chirps (1024 ms) followed by 2 down-chirps for sync. The lock
 detector accepts at least 24 of the 32 preamble chirps before checking the
 sync word.
+
+Header: 4 nibbles (payload length and CRC8), sent three times on channel 0
+(12 symbols, 384 ms). The receiver majority-votes each nibble before the
+CRC8 check, so one bad copy per nibble is tolerated.
 
 Payload protection: shortened Reed–Solomon over GF(256), 32 parity bytes
 (corrects up to 16 byte errors), followed by CRC16 detection. No Hamming
@@ -63,11 +67,11 @@ uv run --project tui python tui/droidchat.py
 
 The client starts `fhcss_modem --listen --json` as a subprocess. It shows a
 live receiver info line (state, active channel, SNR, lock/error counters),
-and a 5-row input meter for the 625–1625, 1625–2625, 2625–3625, 3625–4625,
-and 4625–5625 Hz bands in dBFS RMS. Enter sends a message (half-duplex
+and a 3-row input meter for the 625–1625, 1625–2625, and 2625–3625 Hz bands
+in dBFS RMS. Enter sends a message (half-duplex
 squelch stops the listener during transmit), `Ctrl+S` changes the hopping
 seed, and `Ctrl+Q` / `Ctrl+C` exits cleanly. Set `FHCSS_MODEM_BIN` to point
 at another modem binary.
 
 `--listen --json` emits a `levels` event about five times per second with
-`state`, `channel`, `snr`, `rms`, `peak`, and the five `levels` in dBFS.
+`state`, `channel`, `snr`, `rms`, `peak`, and the three `levels` in dBFS.

@@ -34,9 +34,11 @@ MAX_MESSAGE = 128
 PREAMBLE_SYMBOLS = 32
 SFD_SYMBOLS = 2
 HEADER_SYMBOLS = 4
+HEADER_REPETITIONS = 3
+HEADER_WIRE_SYMBOLS = HEADER_SYMBOLS * HEADER_REPETITIONS
 RS_PARITY = 32
 SYMBOL_MS = 32
-BAND_COUNT = 5
+BAND_COUNT = 3
 BAND_BASE_HZ = 625
 BAND_WIDTH_HZ = 1000
 METER_WIDTH = 24
@@ -224,7 +226,7 @@ class DroidChatApp(App[None]):
         yield Static("", id="info")
         with Vertical(id="spectrum"):
             yield Static(
-                "INPUT BANDS — 625 to 5625 Hz, dBFS RMS, 32 DFT bins per band",
+                "INPUT BANDS — 625 to 3625 Hz, dBFS RMS, 32 DFT bins per band",
                 id="levels-title",
             )
             for index in range(BAND_COUNT):
@@ -596,7 +598,7 @@ class DroidChatApp(App[None]):
         symbols = (
             PREAMBLE_SYMBOLS
             + SFD_SYMBOLS
-            + HEADER_SYMBOLS
+            + HEADER_WIRE_SYMBOLS
             + 2 * (len(payload_bytes) + 2 + RS_PARITY)
         )
         duration = symbols * SYMBOL_MS / 1000.0

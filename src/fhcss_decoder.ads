@@ -13,7 +13,7 @@ package Fhcss_Decoder with SPARK_Mode is
 
    type Decoder_Mode is (Searching, Receiving_Header, Receiving_Payload);
    subtype Buffer_Array is Sample_Array (0 .. Buffer_Capacity - 1);
-   subtype Header_Array is Nibble_Array (0 .. Header_Symbols);
+   subtype Header_Array is Nibble_Array (0 .. Header_Wire_Symbols - 1);
    subtype Payload_Nibble_Array is Nibble_Array (0 .. Max_Payload_Symbols);
 
    type Decoder_State is record
@@ -23,14 +23,14 @@ package Fhcss_Decoder with SPARK_Mode is
       Mode           : Decoder_Mode := Searching;
       Seed           : Word16 := Default_Seed;
       Hop            : Hopper := (State => Default_Seed, Prev => 0);
-      Hdr_Index      : Natural range 0 .. Header_Symbols := 0;
+      Hdr_Index      : Natural range 0 .. Header_Wire_Symbols - 1 := 0;
       Pay_Index      : Natural range 0 .. Max_Payload_Symbols := 0;
       Pay_Length     : Payload_Length := 0;
       Hdr            : Header_Array := (others => 0);
       Pay_Nibs       : Payload_Nibble_Array := (others => 0);
       Snr_Sum        : Float := 0.0;
       Snr_Count      : Natural range 0 .. Max_Payload_Symbols
-        + Header_Symbols := 0;
+        + Header_Wire_Symbols := 0;
    end record;
 
    type Event_Kind is (Rx_Payload, Status_Event);

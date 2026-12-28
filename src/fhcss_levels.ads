@@ -1,4 +1,4 @@
---  Live audio input level meters for the five 1 kHz modem bands.
+--  Live audio input level meters for the three 1 kHz modem bands.
 --  Non-SPARK helper used only by the listening CLI for TUI diagnostics.
 with Fhcss_Types; use Fhcss_Types;
 
