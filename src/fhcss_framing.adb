@@ -178,6 +178,7 @@ package body Fhcss_Framing with SPARK_Mode is
    end Decode_Header;
 
    procedure Decode_Payload (Symbols   : Nibble_Array;
+                             Erasures  : Boolean_Array;
                              Length    : Payload_Length;
                              Payload   : out Byte_Array;
                              Payload_Len : out Natural;
@@ -185,6 +186,8 @@ package body Fhcss_Framing with SPARK_Mode is
                              Valid     : out Boolean) is
       N_Bytes   : constant Natural := Length + 2 + RS_Parity;
       Code_Buf  : Byte_Array (0 .. Max_Codeword - 1) := (others => 0);
+      Erased    : Boolean_Array (0 .. Max_Codeword - 1) :=
+        (others => False);
       Rs_Corr   : Natural;
       Rs_Valid  : Boolean;
       Calc_Crc  : Word16;
@@ -192,16 +195,18 @@ package body Fhcss_Framing with SPARK_Mode is
    begin
       Payload := (others => 0);
       pragma Assert (Symbols'Length >= 2 * N_Bytes);
+      pragma Assert (Erasures'Length >= 2 * N_Bytes);
       for J in 0 .. N_Bytes - 1 loop
          declare
             Hi : constant Nibble := Symbols (2 * J);
             Lo : constant Nibble := Symbols (2 * J + 1);
          begin
             Code_Buf (J) := Byte (Hi * 16 + Lo);
+            Erased (J) := Erasures (2 * J) or else Erasures (2 * J + 1);
          end;
       end loop;
 
-      Fhcss_RS.Decode (Code_Buf, Length + 2, Rs_Corr, Rs_Valid);
+      Fhcss_RS.Decode (Code_Buf, Length + 2, Erased, Rs_Corr, Rs_Valid);
 
       if Length = 0 then
          Calc_Crc := 16#FFFF#;

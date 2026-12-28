@@ -4,7 +4,9 @@
 Runs `fhcss_modem --listen --json` as a subprocess, shows received and
 transmitted messages in a scrolling log, displays live receiver state and
 per-band microphone levels, and plays outgoing messages through PulseAudio.
-The listener is stopped while transmitting (half-duplex squelch).
+The listener is stopped while transmitting (half-duplex squelch).  Each
+received message is answered with an ACK frame carrying its payload CRC16;
+the sender waits for that ACK and retries up to three times if it is missing.
 """
 
 from __future__ import annotations
@@ -43,6 +45,9 @@ BAND_BASE_HZ = 625
 BAND_WIDTH_HZ = 1000
 METER_WIDTH = 24
 METER_MIN_DB = -90.0
+ACK_TIMEOUT_S = 9.0
+MAX_TX_ATTEMPTS = 3
+ACK_RE = re.compile(r"ACK [0-9a-f]{4}")
 
 STATE_LABELS = {
     "searching": "searching",
@@ -108,6 +113,27 @@ def normalize_seed(text: str) -> str:
     if value < 0 or value > 0xFFFF:
         raise ValueError("seed must be between 0 and 65535 (0x0000..0xFFFF)")
     return f"0x{value:04X}"
+
+
+def crc16(data: bytes) -> int:
+    """CRC16-CCITT matching fhcss_crc.adb (init 0xFFFF, poly 0x1021)."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) & 0xFFFF) ^ 0x1021
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+def ack_text_for(payload: bytes) -> str:
+    return f"ACK {crc16(payload):04x}"
+
+
+def is_ack_text(text: str) -> bool:
+    return ACK_RE.fullmatch(text) is not None
 
 
 def band_label(index: int) -> str:
@@ -199,6 +225,9 @@ class DroidChatApp(App[None]):
         self._listener: Optional[asyncio.subprocess.Process] = None
         self._listener_tasks: list[asyncio.Task[None]] = []
         self._tx_busy = False
+        self._ack_event: Optional[asyncio.Event] = None
+        self._ack_expected: Optional[str] = None
+        self._ack_task: Optional[asyncio.Task[None]] = None
         self._stopping = False
         self._modem_bin: Optional[str] = None
         self._log_handle: Optional[RichLog] = None
@@ -286,7 +315,7 @@ class DroidChatApp(App[None]):
             lbl = self.query_one("#status-label", Static)
             if error:
                 color = "red"
-            elif "TX" in text:
+            elif "TX" in text or "ACK" in text:
                 color = "#f2c46d"
             elif "header" in text or "payload" in text or "receiving" in text:
                 color = "#7fd1ff"
@@ -394,8 +423,8 @@ class DroidChatApp(App[None]):
                 self._set_status("listening")
 
     # ----------------------------------------------------------- listener
-    async def _start_listener(self) -> None:
-        if self._stopping or self._modem_bin is None or self._tx_busy:
+    async def _start_listener(self, allow_busy: bool = False) -> None:
+        if self._stopping or self._modem_bin is None or (self._tx_busy and not allow_busy):
             return
         if self._listener is not None and self._listener.returncode is None:
             return
@@ -493,8 +522,17 @@ class DroidChatApp(App[None]):
             if not self._tx_busy:
                 self._apply_levels(event)
             return
+        if kind == "rx":
+            payload = event.get("payload", "")
+            if is_ack_text(payload):
+                if self._ack_expected is not None and payload == self._ack_expected:
+                    if self._ack_event is not None:
+                        self._ack_event.set()
+                elif not self._tx_busy:
+                    self._log("STATS", f"ignored unexpected ACK: {payload}")
+                return
         if self._tx_busy:
-            return  # squelched during TX
+            return  # squelched during TX or ACK
         if kind == "rx":
             payload = event.get("payload", "")
             snr = event.get("snr")
@@ -519,6 +557,8 @@ class DroidChatApp(App[None]):
             self._render_info()
             self._render_levels()
             self._set_status("listening")
+            raw = bytes.fromhex(hexstr) if hexstr else payload.encode("utf-8")
+            self._begin_ack(raw)
         elif kind == "status":
             msg = str(event.get("msg", ""))
             if msg == "listening":
@@ -571,6 +611,69 @@ class DroidChatApp(App[None]):
                 self._log("STATS", msg)
 
     # --------------------------------------------------------------- sending
+    def _begin_ack(self, payload: bytes) -> None:
+        if self._stopping or self._tx_busy or self._modem_bin is None:
+            return
+        self._tx_busy = True
+        try:
+            self.query_one("#msg", Input).disabled = True
+        except Exception:
+            pass
+        self._set_status("sending ACK")
+        self._ack_task = asyncio.get_running_loop().create_task(
+            self._send_ack(payload)
+        )
+
+    async def _send_ack(self, payload: bytes) -> None:
+        msg_input: Optional[Input] = None
+        try:
+            msg_input = self.query_one("#msg", Input)
+        except Exception:
+            pass
+        ack_text = ack_text_for(payload)
+        await self._stop_listener()
+        self._rx_state = "tx"
+        self._active_channel = None
+        self._live_snr = None
+        self._rms_db = None
+        self._peak_db = None
+        self._levels = [METER_MIN_DB - 50.0] * BAND_COUNT
+        self._render_info()
+        self._render_levels()
+        started = time.monotonic()
+        try:
+            assert self._modem_bin is not None
+            proc = await asyncio.create_subprocess_exec(
+                self._modem_bin,
+                "--tx-text",
+                ack_text,
+                "--play",
+                "--json",
+                "--seed",
+                self.seed,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            out, err = await proc.communicate()
+            if proc.returncode != 0:
+                detail = err.decode("utf-8", errors="replace").strip() or out.decode(
+                    "utf-8", errors="replace"
+                ).strip()
+                self._log("ERR", f"ACK TX failed (exit {proc.returncode}): {detail}")
+            else:
+                elapsed = time.monotonic() - started
+                self._log("STATS", f"ACK sent ({ack_text}, {elapsed:.2f} s)")
+        except OSError as exc:
+            self._log("ERR", f"cannot start modem for ACK: {exc}")
+        finally:
+            self._ack_task = None
+            self._tx_busy = False
+            if not self._stopping:
+                await self._start_listener()
+                if msg_input is not None:
+                    msg_input.disabled = self._modem_bin is None
+                    msg_input.focus()
+
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         text = event.value
         event.input.value = ""
@@ -608,45 +711,96 @@ class DroidChatApp(App[None]):
             f"TX {len(payload_bytes)} B, {symbols} symbols, {duration:.2f} s, "
             f"seed {self.seed}",
         )
-
-        # Half-duplex squelch: release the microphone before keying the speaker.
-        await self._stop_listener()
-        self._rx_state = "tx"
-        self._active_channel = None
-        self._live_snr = None
-        self._rms_db = None
-        self._peak_db = None
-        self._levels = [METER_MIN_DB - 50.0] * BAND_COUNT
-        self._render_info()
-        self._render_levels()
-        tx_started = time.monotonic()
+        expected_ack = ack_text_for(payload_bytes)
+        acknowledged = False
         try:
-            proc = await asyncio.create_subprocess_exec(
-                self._modem_bin,
-                "--tx-text",
-                text,
-                "--play",
-                "--json",
-                "--seed",
-                self.seed,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            out, err = await proc.communicate()
-            if proc.returncode != 0:
-                detail = err.decode("utf-8", errors="replace").strip() or out.decode(
-                    "utf-8", errors="replace"
-                ).strip()
-                self._log("ERR", f"TX failed (exit {proc.returncode}): {detail}")
-            else:
+            for attempt in range(1, MAX_TX_ATTEMPTS + 1):
+                if self._stopping:
+                    break
+                if attempt > 1:
+                    self._log(
+                        "STATS",
+                        f"TX retry {attempt}/{MAX_TX_ATTEMPTS} (no ACK)",
+                    )
+                # Half-duplex squelch: release the microphone before keying.
+                await self._stop_listener()
+                self._rx_state = "tx"
+                self._active_channel = None
+                self._live_snr = None
+                self._rms_db = None
+                self._peak_db = None
+                self._levels = [METER_MIN_DB - 50.0] * BAND_COUNT
+                self._render_info()
+                self._render_levels()
+                self._set_status("TX — squelched")
+                tx_started = time.monotonic()
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        self._modem_bin,
+                        "--tx-text",
+                        text,
+                        "--play",
+                        "--json",
+                        "--seed",
+                        self.seed,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    out, err = await proc.communicate()
+                except OSError as exc:
+                    self._log("ERR", f"cannot start modem: {exc}")
+                    break
+                if proc.returncode != 0:
+                    detail = err.decode(
+                        "utf-8", errors="replace"
+                    ).strip() or out.decode("utf-8", errors="replace").strip()
+                    self._log(
+                        "ERR", f"TX failed (exit {proc.returncode}): {detail}"
+                    )
+                    break
                 elapsed = time.monotonic() - tx_started
                 self._log("STATS", f"TX playback complete ({elapsed:.2f} s)")
-        except OSError as exc:
-            self._log("ERR", f"cannot start modem: {exc}")
+                if self._stopping:
+                    break
+
+                # Listen for the ACK while keeping the input locked.
+                ack_event = asyncio.Event()
+                self._ack_event = ack_event
+                self._ack_expected = expected_ack
+                await self._start_listener(allow_busy=True)
+                self._set_status("waiting for ACK")
+                try:
+                    await asyncio.wait_for(ack_event.wait(), timeout=ACK_TIMEOUT_S)
+                    acknowledged = True
+                except asyncio.TimeoutError:
+                    self._log("STATS", f"no ACK within {ACK_TIMEOUT_S:.1f} s")
+                finally:
+                    self._ack_event = None
+                    self._ack_expected = None
+                if acknowledged:
+                    self._log(
+                        "STATS",
+                        f"ACK received ({expected_ack}) on attempt "
+                        f"{attempt}/{MAX_TX_ATTEMPTS}",
+                    )
+                    break
+            if not acknowledged and not self._stopping:
+                self._log("ERR", f"no ACK after {MAX_TX_ATTEMPTS} attempts")
+            if acknowledged and not self._stopping:
+                self._rx_state = "searching"
+                self._active_channel = None
+                self._live_snr = None
+                self._render_info()
+                self._set_status("listening")
         finally:
+            self._ack_event = None
+            self._ack_expected = None
             self._tx_busy = False
             if not self._stopping:
-                await self._start_listener()
+                if self._listener is None or self._listener.returncode is not None:
+                    await self._start_listener()
+                elif self._listener is not None:
+                    self._set_status("listening")
                 if msg_input is not None:
                     msg_input.disabled = self._modem_bin is None
                     msg_input.focus()

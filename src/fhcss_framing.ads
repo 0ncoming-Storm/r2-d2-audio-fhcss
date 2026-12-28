@@ -22,6 +22,7 @@ package Fhcss_Framing with SPARK_Mode is
      with Pre => Nibs'First = 0 and Nibs'Length >= Header_Wire_Symbols;
 
    procedure Decode_Payload (Symbols   : Nibble_Array;
+                             Erasures  : Boolean_Array;
                              Length    : Payload_Length;
                              Payload   : out Byte_Array;
                              Payload_Len : out Natural;
@@ -30,9 +31,12 @@ package Fhcss_Framing with SPARK_Mode is
      with Pre => Symbols'First = 0
                  and then Symbols'Last <= Max_Payload_Symbols
                  and then Symbols'Length >= 2 * (Length + 2 + RS_Parity)
+                 and then Erasures'First = 0
+                 and then Erasures'Last <= Max_Payload_Symbols
+                 and then Erasures'Length >= 2 * (Length + 2 + RS_Parity)
                  and then Payload'First = 0
                  and then Payload'Last <= Max_Payload - 1
                  and then Payload'Length >= Length,
           Post => Payload_Len = Length
-                  and then Corrected <= RS_Max_Errors;
+                  and then Corrected <= RS_Parity;
 end Fhcss_Framing;

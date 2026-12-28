@@ -52,6 +52,7 @@ package Fhcss_Types with SPARK_Mode is
 
    type Sample_Array is array (Natural range <>) of Sample;
    type Byte_Array is array (Natural range <>) of Byte;
+   type Boolean_Array is array (Natural range <>) of Boolean;
    type Nibble_Array is array (Natural range <>) of Nibble;
    type Complex_Array is array (Natural range <>) of Complex;
 

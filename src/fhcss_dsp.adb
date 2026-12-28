@@ -412,7 +412,9 @@ package body Fhcss_Dsp with SPARK_Mode is
       pragma Assert
         (Total >= 0.0 and Total <= 3.0E10
          and Best_Power >= -1.0 and Best_Power <= Total);
-      if Total - Best_Power > 1.0E-9 then
+      if Best_Power <= 1.0E-9 then
+         Ratio := 0.0;
+      elsif Total - Best_Power > 1.0E-9 then
          Ratio := Best_Power / (Total - Best_Power);
       else
          Ratio := 1.0E6;

@@ -187,8 +187,8 @@ def test_rs_rejects_too_many_errors(tmp_path: Path) -> None:
     tx = run_modem("--tx-text", PAYLOAD, "--out-wav", str(tx_wav), "--json")
     assert tx.returncode == 0, tx.stderr
 
-    # Zero 40 payload symbols: 20 byte errors, beyond the RS limit of 16.
-    zero_symbols(tx_wav, rx_wav, PAYLOAD_SYMBOL_START, 40)
+    # Zero 68 payload symbols: 34 erased bytes, beyond the RS limit of 32.
+    zero_symbols(tx_wav, rx_wav, PAYLOAD_SYMBOL_START, 68)
     rx = run_modem("--rx-wav", str(rx_wav), "--json")
     assert rx.returncode == 0, rx.stderr
     events = parse_events(rx.stdout)
@@ -197,6 +197,25 @@ def test_rs_rejects_too_many_errors(tmp_path: Path) -> None:
         ev.get("type") == "status" and ev.get("msg") == "payload CRC error"
         for ev in events
     )
+
+
+def test_erasures_correct_more_than_16_bytes(tmp_path: Path) -> None:
+    tx_wav = tmp_path / "erasure_tx.wav"
+    rx_wav = tmp_path / "erasure_rx.wav"
+    tx = run_modem("--tx-text", PAYLOAD, "--out-wav", str(tx_wav), "--json")
+    assert tx.returncode == 0, tx.stderr
+
+    # Zero 62 payload symbols: 31 silent bytes, more than the 16 byte errors
+    # a single codeword can fix without erasure marks. Low-confidence symbols
+    # are marked as erasures and RS can correct up to 32 of them.
+    zero_symbols(tx_wav, rx_wav, PAYLOAD_SYMBOL_START, 62)
+    rx = run_modem("--rx-wav", str(rx_wav), "--json")
+    assert rx.returncode == 0, rx.stderr
+    events = parse_events(rx.stdout)
+    rx_events = [ev for ev in events if ev.get("type") == "rx"]
+    assert rx_events, f"no rx event; events={events}"
+    assert rx_events[0]["payload"] == PAYLOAD
+    assert 17 <= rx_events[0]["fec_corrected"] <= 32
 
 
 def test_header_survives_missing_copy(tmp_path: Path) -> None:
@@ -214,6 +233,20 @@ def test_header_survives_missing_copy(tmp_path: Path) -> None:
     assert any(
         ev.get("type") == "rx" and ev.get("payload") == PAYLOAD
         for ev in events
+    )
+
+
+def test_ack_frame_loopback(tmp_path: Path) -> None:
+    tx_wav = tmp_path / "ack_tx.wav"
+    rx_wav = tmp_path / "ack_rx.wav"
+    ack = "ACK 29b1"
+    tx = run_modem("--tx-text", ack, "--out-wav", str(tx_wav), "--json")
+    assert tx.returncode == 0, tx.stderr
+    rx = run_modem("--rx-wav", str(tx_wav), "--json")
+    assert rx.returncode == 0, rx.stderr
+    events = parse_events(rx.stdout)
+    assert any(
+        ev.get("type") == "rx" and ev.get("payload") == ack for ev in events
     )
 
 

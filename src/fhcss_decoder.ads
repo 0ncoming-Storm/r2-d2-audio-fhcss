@@ -10,6 +10,7 @@ package Fhcss_Decoder with SPARK_Mode is
    Max_Events      : constant := 8;
    Threshold_Acquire : constant := 0.10;
    Threshold_Verify  : constant := 0.07;
+   Erasure_Threshold : constant := 0.15;
 
    type Decoder_Mode is (Searching, Receiving_Header, Receiving_Payload);
    subtype Buffer_Array is Sample_Array (0 .. Buffer_Capacity - 1);
@@ -28,6 +29,8 @@ package Fhcss_Decoder with SPARK_Mode is
       Pay_Length     : Payload_Length := 0;
       Hdr            : Header_Array := (others => 0);
       Pay_Nibs       : Payload_Nibble_Array := (others => 0);
+      Pay_Erase      : Boolean_Array (0 .. Max_Payload_Symbols) :=
+        (others => False);
       Snr_Sum        : Float := 0.0;
       Snr_Count      : Natural range 0 .. Max_Payload_Symbols
         + Header_Wire_Symbols := 0;
@@ -43,7 +46,7 @@ package Fhcss_Decoder with SPARK_Mode is
       Payload     : Byte_Array (0 .. Max_Payload - 1) := (others => 0);
       Payload_Len : Natural range 0 .. Max_Payload := 0;
       Snr_Ratio   : Float := 0.0;
-      Corrected   : Natural range 0 .. RS_Max_Errors := 0;
+      Corrected   : Natural range 0 .. RS_Parity := 0;
    end record;
 
    type Event_Array is array (1 .. Max_Events) of Decoder_Event;

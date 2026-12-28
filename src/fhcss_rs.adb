@@ -44,6 +44,7 @@ package body Fhcss_RS with SPARK_Mode is
 
    procedure Decode (Codeword  : in out Byte_Array;
                      Data_Len  : Natural;
+                     Erasures  : Boolean_Array;
                      Corrected : out Natural;
                      Valid     : out Boolean) is
       N         : constant Natural := Data_Len + RS_Parity;
@@ -51,17 +52,23 @@ package body Fhcss_RS with SPARK_Mode is
       C         : Byte_Array (0 .. RS_Parity) := (others => 0);
       B         : Byte_Array (0 .. RS_Parity) := (others => 0);
       Tmp_C     : Byte_Array (0 .. RS_Parity) := (others => 0);
+      Era_Loc   : Byte_Array (0 .. RS_Parity) := (others => 0);
+      Loc       : Byte_Array (0 .. RS_Parity) := (others => 0);
+      F_Syn     : Byte_Array (0 .. RS_Parity) := (others => 0);
       Omega     : Byte_Array (0 .. RS_Parity - 1) := (others => 0);
       Cder      : Byte_Array (0 .. RS_Parity - 1) := (others => 0);
-      Positions : array (0 .. RS_Max_Errors - 1) of Natural :=
+      Positions : array (0 .. RS_Parity - 1) of Natural :=
         (others => 0);
       L         : Natural range 0 .. RS_Parity := 0;
+      Era_Deg   : Natural range 0 .. RS_Parity := 0;
+      Total_Deg : Natural range 0 .. RS_Parity := 0;
+      M_Syn     : Natural range 0 .. RS_Parity := 0;
       M_Shift   : Natural range 1 .. RS_Parity + 1 := 1;
       B_Val     : Byte := 1;
       D         : Byte;
       Coef      : Byte;
       All_Zero  : Boolean := True;
-      Count     : Natural range 0 .. RS_Max_Errors := 0;
+      Count     : Natural range 0 .. RS_Parity := 0;
    begin
       Corrected := 0;
       Valid := False;
@@ -88,14 +95,48 @@ package body Fhcss_RS with SPARK_Mode is
          return;
       end if;
 
-      --  Berlekamp-Massey error locator polynomial.
+      --  Erasure locator polynomial: product of (1 + X_pos * z), where
+      --  X_pos = alpha^(N-1-Pos).
+      Era_Loc (0) := 1;
+      for Pos in 0 .. N - 1 loop
+         if Erasures (Pos) then
+            if Era_Deg >= RS_Parity then
+               return;
+            end if;
+            declare
+               Xp : constant Byte := C_GF_Alpha (Integer (N - 1 - Pos));
+            begin
+               for J in reverse 1 .. Era_Deg + 1 loop
+                  Era_Loc (J) :=
+                    Era_Loc (J) xor C_GF_Mul (Xp, Era_Loc (J - 1));
+               end loop;
+            end;
+            Era_Deg := Era_Deg + 1;
+         end if;
+      end loop;
+
+      --  Forney syndromes: remove the erasure contributions from S.
+      M_Syn := RS_Parity - Era_Deg;
+      for J in 1 .. M_Syn loop
+         declare
+            Acc : Byte := 0;
+         begin
+            for K in 0 .. Era_Deg loop
+               Acc := Acc xor C_GF_Mul
+                 (Era_Loc (K), S (Era_Deg + J - K));
+            end loop;
+            F_Syn (J) := Acc;
+         end;
+      end loop;
+
+      --  Berlekamp-Massey error locator polynomial for the remaining errors.
       C (0) := 1;
       B (0) := 1;
-      for Iter in 1 .. RS_Parity loop
+      for Iter in 1 .. M_Syn loop
          pragma Loop_Invariant (L <= Iter);
-         D := S (Iter);
+         D := F_Syn (Iter);
          for I in 1 .. L loop
-            D := D xor C_GF_Mul (C (I), S (Iter - I));
+            D := D xor C_GF_Mul (C (I), F_Syn (Iter - I));
          end loop;
          if D = 0 then
             if M_Shift <= RS_Parity then
@@ -132,11 +173,27 @@ package body Fhcss_RS with SPARK_Mode is
          end if;
       end loop;
 
-      if L > RS_Max_Errors then
+      if 2 * L + Era_Deg > RS_Parity then
          return;
       end if;
+      pragma Assert (L + Era_Deg <= RS_Parity);
+      Total_Deg := L + Era_Deg;
 
-      --  Chien search for roots of the error locator.
+      --  Total locator = error locator * erasure locator.
+      for I in 0 .. RS_Parity loop
+         Loc (I) := 0;
+      end loop;
+      for I in 0 .. L loop
+         for J in 0 .. Era_Deg loop
+            if I + J <= RS_Parity then
+               Loc (I + J) :=
+                 Loc (I + J) xor C_GF_Mul (C (I), Era_Loc (J));
+            end if;
+         end loop;
+      end loop;
+      C := Loc;
+
+      --  Chien search for roots of the total error locator.
       for Pos in 0 .. N - 1 loop
          declare
             Expn : constant Natural := N - 1 - Pos;
@@ -145,12 +202,12 @@ package body Fhcss_RS with SPARK_Mode is
             Val  : Byte := 0;
             Pw   : Byte := 1;
          begin
-            for I in 0 .. L loop
+            for I in 0 .. Total_Deg loop
                Val := Val xor C_GF_Mul (C (I), Pw);
                Pw := C_GF_Mul (Pw, Xi);
             end loop;
             if Val = 0 then
-               if Count < RS_Max_Errors then
+               if Count < RS_Parity then
                   Positions (Count) := Pos;
                   Count := Count + 1;
                end if;
@@ -158,7 +215,7 @@ package body Fhcss_RS with SPARK_Mode is
          end;
       end loop;
 
-      if Count /= L then
+      if Count /= Total_Deg then
          return;
       end if;
 
@@ -178,13 +235,13 @@ package body Fhcss_RS with SPARK_Mode is
       for I in 0 .. RS_Parity - 1 loop
          Cder (I) := 0;
       end loop;
-      for I in 1 .. L loop
+      for I in 1 .. Total_Deg loop
          if I mod 2 = 1 then
             Cder (I - 1) := C (I);
          end if;
       end loop;
 
-      --  Forney error magnitudes.
+      --  Forney error and erasure magnitudes.
       if Count > 0 then
          for K in 0 .. Count - 1 loop
             declare

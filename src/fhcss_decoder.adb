@@ -165,6 +165,7 @@ package body Fhcss_Decoder with SPARK_Mode is
             Next (State.Hop, Ch);
             Demodulate (State.Buf, State.Pos, Ch, Nib, Ratio);
             State.Pay_Nibs (State.Pay_Index) := Nib;
+            State.Pay_Erase (State.Pay_Index) := Ratio < Erasure_Threshold;
             State.Pos := State.Pos + Symbol_Samples;
             if State.Snr_Count < Max_Payload_Symbols + Header_Wire_Symbols then
                State.Snr_Count := State.Snr_Count + 1;
@@ -176,6 +177,7 @@ package body Fhcss_Decoder with SPARK_Mode is
             if State.Pay_Index = Natural (Target) - 1 then
                Decode_Payload
                  (Symbols => State.Pay_Nibs (0 .. State.Pay_Index),
+                  Erasures => State.Pay_Erase (0 .. State.Pay_Index),
                   Length => State.Pay_Length,
                   Payload => P_Buf,
                   Payload_Len => P_Len,
@@ -195,7 +197,7 @@ package body Fhcss_Decoder with SPARK_Mode is
                      Events (Event_Count).Payload_Len := P_Len;
                      Events (Event_Count).Snr_Ratio := Avg;
                      Events (Event_Count).Corrected :=
-                       Corr_Count mod (RS_Max_Errors + 1);
+                       Corr_Count mod (RS_Parity + 1);
                   end if;
                else
                   if Event_Count < Max_Events then
@@ -233,6 +235,7 @@ package body Fhcss_Decoder with SPARK_Mode is
                 Pay_Length => 0,
                 Hdr => (others => 0),
                 Pay_Nibs => (others => 0),
+                Pay_Erase => (others => False),
                 Snr_Sum => 0.0,
                 Snr_Count => 0);
    end Init;
