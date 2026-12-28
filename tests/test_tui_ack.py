@@ -53,7 +53,7 @@ if "--tx-text" in args:
     text = args[args.index("--tx-text") + 1]
     state.mkdir(parents=True, exist_ok=True)
     with (state / "tx.log").open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"text": text}) + "\n")
+        fh.write(json.dumps({"text": text, "args": args}) + "\n")
     emit({"type": "status", "msg": "transmitting"})
     emit({"type": "status", "msg": "playback complete"})
     sys.exit(0)
@@ -100,7 +100,9 @@ sys.exit(0)
 '''
 
 
-def make_app(tmp_path: Path, scenario: str, monkeypatch) -> tuple[droidchat.DroidChatApp, list[tuple[str, str]], Path]:
+def make_app(
+    tmp_path: Path, scenario: str, monkeypatch, **app_kwargs
+) -> tuple[droidchat.DroidChatApp, list[tuple[str, str]], Path]:
     mock = tmp_path / "mock_modem.py"
     mock.write_text(MOCK_MODEM, encoding="utf-8")
     mock.chmod(mock.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -109,7 +111,7 @@ def make_app(tmp_path: Path, scenario: str, monkeypatch) -> tuple[droidchat.Droi
     monkeypatch.setenv("MOCK_MODEM_STATE", str(state))
     monkeypatch.setenv("MOCK_MODEM_SCENARIO", scenario)
 
-    app = droidchat.DroidChatApp()
+    app = droidchat.DroidChatApp(**app_kwargs)
     logs: list[tuple[str, str]] = []
     original_log = app._log
 
@@ -208,3 +210,65 @@ def test_tui_acks_received_message(tmp_path: Path, monkeypatch) -> None:
     assert len(entries) == 1
     assert entries[0]["text"] == droidchat.ack_text_for(b"Hi")
     assert any(tag == "RX" and "Hi" in text for tag, text in logs)
+
+
+def test_tui_fast_profile_args_and_bands(tmp_path: Path, monkeypatch) -> None:
+    app, logs, state = make_app(
+        tmp_path, "ack", monkeypatch, profile="fast"
+    )
+    assert app.profile == "fast"
+    assert app.ack_timeout_s == 7.0
+    assert droidchat.band_label(2, "fast") == "3656.25-5156.25 Hz"
+    assert droidchat.band_label(0, "robust") == " 625-1125 Hz"
+
+    async def run() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause(0.1)
+            app.query_one("#msg", Input).value = "Hi"
+            await pilot.press("enter")
+            assert await wait_until(lambda: not app._tx_busy)
+            assert await wait_until(
+                lambda: any("ACK received" in text for _, text in logs)
+            )
+
+    asyncio.run(run())
+    entries = tx_entries(state)
+    assert len(entries) == 1
+    args = entries[0]["args"]
+    assert args[args.index("--profile") + 1] == "fast"
+
+
+def test_tui_log_file_and_save_dialog(tmp_path: Path, monkeypatch) -> None:
+    live_log = tmp_path / "live.log"
+    saved_log = tmp_path / "saved.log"
+    app, logs, state = make_app(
+        tmp_path, "ack", monkeypatch, log_file=str(live_log)
+    )
+
+    async def run() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause(0.1)
+            app.query_one("#msg", Input).value = "Hi"
+            await pilot.press("enter")
+            assert await wait_until(lambda: not app._tx_busy)
+            assert await wait_until(
+                lambda: any("ACK received" in text for _, text in logs)
+            )
+            await pilot.press("ctrl+o")
+            await pilot.pause(0.1)
+            save_input = app.screen.query_one("#save-input", Input)
+            save_input.focus()
+            save_input.value = str(saved_log)
+            await pilot.press("enter")
+            assert await wait_until(
+                lambda: saved_log.exists()
+                and "[TX] Hi" in saved_log.read_text(encoding="utf-8")
+            )
+
+    asyncio.run(run())
+    live_text = live_log.read_text(encoding="utf-8")
+    assert "[TX] Hi" in live_text
+    assert "ACK received" in live_text
+    saved_text = saved_log.read_text(encoding="utf-8")
+    assert "[TX] Hi" in saved_text
+    assert "[STATS]" in saved_text

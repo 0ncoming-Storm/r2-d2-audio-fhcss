@@ -43,7 +43,7 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
 
       - name: Run loopback and TUI tests
-        run: uv run --project tui --with pytest pytest tests/test_loopback.py tests/test_tui_ack.py -q
+        run: uv run --project tui --with pytest pytest tests/test_loopback.py tests/test_tui_ack.py tests/test_tui_features.py -q
 
       - name: Check modem CLI
         run: bin/fhcss_modem --help

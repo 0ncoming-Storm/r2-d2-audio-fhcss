@@ -269,3 +269,115 @@ def test_custom_seed_roundtrip(tmp_path: Path) -> None:
     wrong = run_modem("--rx-wav", str(tx_wav), "--json")
     assert wrong.returncode == 0, wrong.stderr
     assert not any(ev.get("type") == "rx" for ev in parse_events(wrong.stdout))
+
+
+@pytest.mark.parametrize(
+    "profile, symbol_samples",
+    [("standard", 1536), ("fast", 1024), ("robust", 3072)],
+)
+def test_profiles_roundtrip(
+    tmp_path: Path, profile: str, symbol_samples: int
+) -> None:
+    tx_wav = tmp_path / f"{profile}.wav"
+    text = f"Profile {profile} OK"
+    tx = run_modem(
+        "--profile",
+        profile,
+        "--tx-text",
+        text,
+        "--out-wav",
+        str(tx_wav),
+        "--json",
+    )
+    assert tx.returncode == 0, tx.stderr
+    expected_symbols = (
+        PREAMBLE_SYMBOLS
+        + SFD_SYMBOLS
+        + HEADER_WIRE_SYMBOLS
+        + 2 * (len(text) + 2 + 32)
+    )
+    with wave.open(str(tx_wav), "rb") as w:
+        assert w.getframerate() == 48000
+        assert w.getnframes() == expected_symbols * symbol_samples
+
+    rx = run_modem(
+        "--profile", profile, "--rx-wav", str(tx_wav), "--json"
+    )
+    assert rx.returncode == 0, rx.stderr
+    events = parse_events(rx.stdout)
+    assert any(
+        ev.get("type") == "rx" and ev.get("payload") == text for ev in events
+    )
+
+    # The slow alias selects the robust profile.
+    if profile == "robust":
+        alias = run_modem(
+            "--profile", "slow", "--rx-wav", str(tx_wav), "--json"
+        )
+        assert alias.returncode == 0, alias.stderr
+        assert any(
+            ev.get("type") == "rx" and ev.get("payload") == text
+            for ev in parse_events(alias.stdout)
+        )
+
+
+def test_raw_file_loopback(tmp_path: Path) -> None:
+    raw_file = tmp_path / "chunk.bin"
+    data = bytes([0, 1, 2, 127, 128, 255, 65, 66, 0, 99] * 6)
+    raw_file.write_bytes(data)
+    tx_wav = tmp_path / "raw.wav"
+    tx = run_modem(
+        "--profile", "fast", "--tx-file", str(raw_file),
+        "--out-wav", str(tx_wav), "--json",
+    )
+    assert tx.returncode == 0, tx.stderr
+    rx = run_modem(
+        "--profile", "fast", "--rx-wav", str(tx_wav), "--json"
+    )
+    assert rx.returncode == 0, rx.stderr
+    events = parse_events(rx.stdout)
+    rx_events = [ev for ev in events if ev.get("type") == "rx"]
+    assert rx_events, f"no rx event; events={events}"
+    assert rx_events[0]["payload_hex"] == data.hex()
+    assert rx_events[0]["bytes"] == len(data)
+
+
+def test_audio_option_validation_and_help(tmp_path: Path) -> None:
+    wav = tmp_path / "out.wav"
+    ok = run_modem(
+        "--tx-text", "Hi", "--out-wav", str(wav),
+        "--gain", "0.5", "--pre-roll", "0", "--play-device", "speaker-x",
+        "--record-device", "mic-y", "--level-warnings", "--json",
+    )
+    assert ok.returncode == 0, ok.stderr
+    bad_gain = run_modem("--tx-text", "Hi", "--out-wav", str(wav), "--gain", "2.1")
+    assert bad_gain.returncode != 0
+    assert "gain" in bad_gain.stderr
+    bad_pre = run_modem("--tx-text", "Hi", "--out-wav", str(wav), "--pre-roll", "6000")
+    assert bad_pre.returncode != 0
+    assert "pre-roll" in bad_pre.stderr
+    help_run = run_modem("--help")
+    assert help_run.returncode == 0
+    for flag in ("--play-device", "--record-device", "--gain", "--pre-roll", "--level-warnings"):
+        assert flag in help_run.stdout
+
+
+def test_profile_mismatch_and_invalid_profile(tmp_path: Path) -> None:
+    tx_wav = tmp_path / "standard.wav"
+    tx = run_modem(
+        "--profile", "standard", "--tx-text", PAYLOAD,
+        "--out-wav", str(tx_wav), "--json",
+    )
+    assert tx.returncode == 0, tx.stderr
+
+    wrong = run_modem(
+        "--profile", "fast", "--rx-wav", str(tx_wav), "--json"
+    )
+    assert wrong.returncode == 0, wrong.stderr
+    assert not any(ev.get("type") == "rx" for ev in parse_events(wrong.stdout))
+
+    bad = run_modem(
+        "--profile", "nope", "--tx-text", "Hi", "--out-wav", str(tx_wav)
+    )
+    assert bad.returncode != 0
+    assert "unknown profile" in bad.stderr

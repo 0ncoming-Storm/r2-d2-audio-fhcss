@@ -13,7 +13,11 @@ with System;
 with Fhcss_Types; use Fhcss_Types;
 with Fhcss_Framing;
 with Fhcss_Dsp;
+with Fhcss_Dsp_Fast;
+with Fhcss_Dsp_Robust;
 with Fhcss_Decoder;
+with Fhcss_Decoder_Fast;
+with Fhcss_Decoder_Robust;
 with Fhcss_Levels;
 with Fhcss_Wav;
 with Fhcss_Pulse;
@@ -24,9 +28,12 @@ procedure Fhcss_Modem is
    use type Ada.Streams.Stream_Element_Offset;
    use type Ada.Streams.Stream_Element;
    use type Fhcss_Decoder.Decoder_Mode;
+   use type Fhcss_Decoder_Fast.Decoder_Mode;
+   use type Fhcss_Decoder_Robust.Decoder_Mode;
 
-   Seed  : Word16 := Default_Seed;
-   Json  : Boolean := False;
+   Seed    : Word16 := Default_Seed;
+   Json    : Boolean := False;
+   Profile : Profile_Id := Profile_Standard;
 
    procedure Print_Usage is
    begin
@@ -36,9 +43,18 @@ procedure Fhcss_Modem is
       Put_Line ("  --tx-file <path>   Modulate raw file bytes (max 128 bytes)");
       Put_Line ("  --out-wav <path>   Write modulated audio to a 48 kHz WAV");
       Put_Line ("  --play             Play modulated audio on the speaker");
+      Put_Line ("  --play-device <n>  PulseAudio playback device (default system)");
+      Put_Line ("  --record-device <n> PulseAudio capture device (default system)");
+      Put_Line ("  --gain <0.1..2.0>  Playback gain (default 1.0)");
+      Put_Line ("  --pre-roll <ms>    Playback silence before frame (default 2000)");
+      Put_Line ("  --level-warnings   Emit input level warning status events");
       Put_Line ("  --rx-wav <path>    Decode packets from a WAV file");
       Put_Line ("  --listen           Listen on the microphone continuously");
       Put_Line ("  --seed <uint16>    Hopping PRNG seed (default 0xACE1)");
+      Put_Line ("  --profile <name>   Modulation profile (default standard)");
+      Put_Line ("                     standard: 32 ms, 3x1 kHz, 625-3625 Hz, 125 bit/s");
+      Put_Line ("                     fast:     21.33 ms, 3x1.5 kHz, 656.25-5156.25 Hz, 187.5 bit/s");
+      Put_Line ("                     robust:   64 ms, 3x500 Hz, 625-2125 Hz, 62.5 bit/s (slow)");
       Put_Line ("  --json             Emit JSON events on stdout");
       Put_Line ("  --help             Show this help");
    end Print_Usage;
@@ -155,6 +171,42 @@ procedure Fhcss_Modem is
       end case;
    end Emit_Event;
 
+   procedure Emit_Event (E : Fhcss_Decoder_Fast.Decoder_Event) is
+   begin
+      case E.Kind is
+         when Fhcss_Decoder_Fast.Rx_Payload =>
+            Emit_Rx (E.Payload, E.Payload_Len,
+                     Ratio_To_Db (E.Snr_Ratio), E.Corrected);
+         when Fhcss_Decoder_Fast.Status_Event =>
+            case E.Status is
+               when Fhcss_Decoder_Fast.Status_Locked =>
+                  Emit_Status ("PREAMBLE LOCKED");
+               when Fhcss_Decoder_Fast.Status_Header_Error =>
+                  Emit_Status ("header CRC error");
+               when Fhcss_Decoder_Fast.Status_Crc_Error =>
+                  Emit_Status ("payload CRC error");
+            end case;
+      end case;
+   end Emit_Event;
+
+   procedure Emit_Event (E : Fhcss_Decoder_Robust.Decoder_Event) is
+   begin
+      case E.Kind is
+         when Fhcss_Decoder_Robust.Rx_Payload =>
+            Emit_Rx (E.Payload, E.Payload_Len,
+                     Ratio_To_Db (E.Snr_Ratio), E.Corrected);
+         when Fhcss_Decoder_Robust.Status_Event =>
+            case E.Status is
+               when Fhcss_Decoder_Robust.Status_Locked =>
+                  Emit_Status ("PREAMBLE LOCKED");
+               when Fhcss_Decoder_Robust.Status_Header_Error =>
+                  Emit_Status ("header CRC error");
+               when Fhcss_Decoder_Robust.Status_Crc_Error =>
+                  Emit_Status ("payload CRC error");
+            end case;
+      end case;
+   end Emit_Event;
+
    function Mode_Name (M : Fhcss_Decoder.Decoder_Mode) return String is
    begin
       case M is
@@ -167,28 +219,59 @@ procedure Fhcss_Modem is
       end case;
    end Mode_Name;
 
-   procedure Emit_Levels (State   : Fhcss_Decoder.Decoder_State;
-                          Levels  : Fhcss_Levels.Level_Array;
-                          Rms_Db  : Long_Float;
-                          Peak_Db : Long_Float) is
+   function Mode_Name (M : Fhcss_Decoder_Fast.Decoder_Mode) return String is
+   begin
+      case M is
+         when Fhcss_Decoder_Fast.Searching =>
+            return "searching";
+         when Fhcss_Decoder_Fast.Receiving_Header =>
+            return "header";
+         when Fhcss_Decoder_Fast.Receiving_Payload =>
+            return "payload";
+      end case;
+   end Mode_Name;
+
+   function Mode_Name (M : Fhcss_Decoder_Robust.Decoder_Mode) return String is
+   begin
+      case M is
+         when Fhcss_Decoder_Robust.Searching =>
+            return "searching";
+         when Fhcss_Decoder_Robust.Receiving_Header =>
+            return "header";
+         when Fhcss_Decoder_Robust.Receiving_Payload =>
+            return "payload";
+      end case;
+   end Mode_Name;
+
+   function Profile_Samples (P : Profile_Id) return Natural is
+   begin
+      case P is
+         when Profile_Standard => return Symbol_Samples;
+         when Profile_Fast     => return Fhcss_Dsp_Fast.Fast_Symbol_Samples;
+         when Profile_Robust   => return Fhcss_Dsp_Robust.Robust_Symbol_Samples;
+      end case;
+   end Profile_Samples;
+
+   procedure Emit_Levels_Values (State_Txt : String;
+                                 Has_Channel : Boolean;
+                                 Channel : Natural;
+                                 Has_Snr : Boolean;
+                                 Snr_Db : Long_Float;
+                                 Levels : Fhcss_Levels.Level_Array;
+                                 Rms_Db : Long_Float;
+                                 Peak_Db : Long_Float) is
       Ch_Txt  : Unbounded_String := To_Unbounded_String ("null");
       Snr_Txt : Unbounded_String := To_Unbounded_String ("null");
       L_Txt   : Unbounded_String := Null_Unbounded_String;
-      State_Txt : constant String := Mode_Name (State.Mode);
    begin
       if not Json then
          return;
       end if;
-      if State.Mode = Fhcss_Decoder.Receiving_Header
-        or else State.Mode = Fhcss_Decoder.Receiving_Payload
-      then
-         Ch_Txt := To_Unbounded_String
-           (Trimmed_Image (Natural (State.Hop.Prev)));
-         if State.Snr_Count > 0 then
-            Snr_Txt := To_Unbounded_String
-              (Format_2 (Ratio_To_Db
-                 (State.Snr_Sum / Float (State.Snr_Count))));
-         end if;
+      if Has_Channel then
+         Ch_Txt := To_Unbounded_String (Trimmed_Image (Channel));
+      end if;
+      if Has_Snr then
+         Snr_Txt := To_Unbounded_String (Format_2 (Snr_Db));
       end if;
       for C in Channel_Index loop
          if C > 0 then
@@ -203,7 +286,132 @@ procedure Fhcss_Modem is
                 & ", ""peak"": " & Format_2 (Peak_Db)
                 & ", ""levels"": [" & To_String (L_Txt) & "]}");
       Ada.Text_IO.Flush (Standard_Output);
+   end Emit_Levels_Values;
+
+   procedure Emit_Levels (State   : Fhcss_Decoder.Decoder_State;
+                          Levels  : Fhcss_Levels.Level_Array;
+                          Rms_Db  : Long_Float;
+                          Peak_Db : Long_Float) is
+      In_Transfer : constant Boolean :=
+        State.Mode = Fhcss_Decoder.Receiving_Header
+        or else State.Mode = Fhcss_Decoder.Receiving_Payload;
+      Has_Snr : constant Boolean := State.Snr_Count > 0;
+      Snr_Db  : Long_Float := 0.0;
+   begin
+      if Has_Snr then
+         Snr_Db := Ratio_To_Db (State.Snr_Sum / Float (State.Snr_Count));
+      end if;
+      Emit_Levels_Values (Mode_Name (State.Mode), In_Transfer,
+                          Natural (State.Hop.Prev), Has_Snr, Snr_Db,
+                          Levels, Rms_Db, Peak_Db);
    end Emit_Levels;
+
+   procedure Emit_Levels (State   : Fhcss_Decoder_Fast.Decoder_State;
+                          Levels  : Fhcss_Levels.Level_Array;
+                          Rms_Db  : Long_Float;
+                          Peak_Db : Long_Float) is
+      In_Transfer : constant Boolean :=
+        State.Mode = Fhcss_Decoder_Fast.Receiving_Header
+        or else State.Mode = Fhcss_Decoder_Fast.Receiving_Payload;
+      Has_Snr : constant Boolean := State.Snr_Count > 0;
+      Snr_Db  : Long_Float := 0.0;
+   begin
+      if Has_Snr then
+         Snr_Db := Ratio_To_Db (State.Snr_Sum / Float (State.Snr_Count));
+      end if;
+      Emit_Levels_Values (Mode_Name (State.Mode), In_Transfer,
+                          Natural (State.Hop.Prev), Has_Snr, Snr_Db,
+                          Levels, Rms_Db, Peak_Db);
+   end Emit_Levels;
+
+   procedure Emit_Levels (State   : Fhcss_Decoder_Robust.Decoder_State;
+                          Levels  : Fhcss_Levels.Level_Array;
+                          Rms_Db  : Long_Float;
+                          Peak_Db : Long_Float) is
+      In_Transfer : constant Boolean :=
+        State.Mode = Fhcss_Decoder_Robust.Receiving_Header
+        or else State.Mode = Fhcss_Decoder_Robust.Receiving_Payload;
+      Has_Snr : constant Boolean := State.Snr_Count > 0;
+      Snr_Db  : Long_Float := 0.0;
+   begin
+      if Has_Snr then
+         Snr_Db := Ratio_To_Db (State.Snr_Sum / Float (State.Snr_Count));
+      end if;
+      Emit_Levels_Values (Mode_Name (State.Mode), In_Transfer,
+                          Natural (State.Hop.Prev), Has_Snr, Snr_Db,
+                          Levels, Rms_Db, Peak_Db);
+   end Emit_Levels;
+
+   function Parse_Profile (S : String) return Profile_Id is
+   begin
+      if S = "standard" then
+         return Profile_Standard;
+      elsif S = "fast" then
+         return Profile_Fast;
+      elsif S = "robust" or else S = "slow" then
+         return Profile_Robust;
+      else
+         raise Program_Error with "unknown profile: " & S;
+      end if;
+   end Parse_Profile;
+
+   function Parse_Natural_Value (S     : String;
+                                  Min_V : Natural;
+                                  Max_V : Natural;
+                                  Name  : String) return Natural is
+      V : Natural := 0;
+      D : Natural;
+   begin
+      if S'Length = 0 then
+         raise Program_Error with "empty " & Name;
+      end if;
+      for C of S loop
+         if C not in '0' .. '9' then
+            raise Program_Error with "invalid " & Name;
+         end if;
+         D := Character'Pos (C) - Character'Pos ('0');
+         if V > (Max_V - D) / 10 then
+            raise Program_Error with Name & " out of range";
+         end if;
+         V := V * 10 + D;
+      end loop;
+      if V < Min_V or else V > Max_V then
+         raise Program_Error with Name & " out of range";
+      end if;
+      return V;
+   end Parse_Natural_Value;
+
+   function Parse_Gain (S : String) return Float is
+      V         : Long_Float := 0.0;
+      Scale     : Long_Float := 0.1;
+      Seen_Dot  : Boolean := False;
+      Seen_Digit : Boolean := False;
+   begin
+      if S'Length = 0 then
+         raise Program_Error with "empty gain";
+      end if;
+      for C of S loop
+         if C = '.' and then not Seen_Dot then
+            Seen_Dot := True;
+         elsif C in '0' .. '9' then
+            Seen_Digit := True;
+            if Seen_Dot then
+               V := V + Long_Float (Character'Pos (C) - Character'Pos ('0'))
+                 * Scale;
+               Scale := Scale / 10.0;
+            else
+               V := V * 10.0
+                 + Long_Float (Character'Pos (C) - Character'Pos ('0'));
+            end if;
+         else
+            raise Program_Error with "invalid gain";
+         end if;
+      end loop;
+      if not Seen_Digit or else V < 0.1 or else V > 2.0 then
+         raise Program_Error with "gain must be between 0.1 and 2.0";
+      end if;
+      return Float (V);
+   end Parse_Gain;
 
    function Parse_Seed (S : String) return Word16 is
       V : Natural := 0;
@@ -288,7 +496,10 @@ procedure Fhcss_Modem is
    procedure Do_Tx (Has_Text : Boolean; Text : Unbounded_String;
                     File_Path : Unbounded_String;
                     Out_Wav : Unbounded_String;
-                    Play_Flag : Boolean) is
+                    Play_Flag : Boolean;
+                    Play_Dev : Unbounded_String;
+                    Gain : Float;
+                    Pre_Roll_Ms : Natural) is
       Payload : Byte_Array (0 .. Max_Payload - 1) := (others => 0);
       Len     : Natural := 0;
       Frame   : Frame_Plan;
@@ -314,10 +525,23 @@ procedure Fhcss_Modem is
 
       Fhcss_Framing.Build_Frame
         (Payload (0 .. Len - 1), Seed, Frame, Count);
-      N_Samp := Count * Symbol_Samples;
-      Samples := new Sample_Array (0 .. N_Samp - 1);
-      Samples.all := (others => 0.0);
-      Fhcss_Dsp.Synthesize_Frame (Frame, Count, Samples.all);
+      case Profile is
+         when Profile_Standard =>
+            N_Samp := Count * Symbol_Samples;
+            Samples := new Sample_Array (0 .. N_Samp - 1);
+            Samples.all := (others => 0.0);
+            Fhcss_Dsp.Synthesize_Frame (Frame, Count, Samples.all);
+         when Profile_Fast =>
+            N_Samp := Count * Fhcss_Dsp_Fast.Fast_Symbol_Samples;
+            Samples := new Sample_Array (0 .. N_Samp - 1);
+            Samples.all := (others => 0.0);
+            Fhcss_Dsp_Fast.Synthesize_Frame (Frame, Count, Samples.all);
+         when Profile_Robust =>
+            N_Samp := Count * Fhcss_Dsp_Robust.Robust_Symbol_Samples;
+            Samples := new Sample_Array (0 .. N_Samp - 1);
+            Samples.all := (others => 0.0);
+            Fhcss_Dsp_Robust.Synthesize_Frame (Frame, Count, Samples.all);
+      end case;
 
       if Length (Out_Wav) > 0 then
          Fhcss_Wav.Write_Wav (To_String (Out_Wav), Samples.all);
@@ -325,14 +549,13 @@ procedure Fhcss_Modem is
       end if;
       if Play_Flag then
          Emit_Status ("transmitting");
-         Fhcss_Pulse.Play (Samples.all);
+         Fhcss_Pulse.Play (Samples.all, To_String (Play_Dev), Gain, Pre_Roll_Ms);
          Emit_Status ("playback complete");
       end if;
       Fhcss_Wav.Free (Samples);
    end Do_Tx;
 
-   procedure Do_Rx_Wav (Path : String) is
-      Samples     : Fhcss_Wav.Sample_Access := null;
+   procedure Do_Rx_Wav_Standard (Samples : Fhcss_Wav.Sample_Access) is
       State       : Fhcss_Decoder.Decoder_State;
       Events      : Fhcss_Decoder.Event_Array;
       Event_Count : Natural;
@@ -341,7 +564,6 @@ procedure Fhcss_Modem is
         := (others => 0.0);
       N           : Natural;
    begin
-      Fhcss_Wav.Read_Wav (Path, Samples);
       Fhcss_Decoder.Init (State, Seed);
       while Pos < Samples'Length loop
          N := Natural'Min (Fhcss_Decoder.Feed_Chunk_Max,
@@ -356,13 +578,79 @@ procedure Fhcss_Modem is
          end loop;
          Pos := Pos + N;
       end loop;
+   end Do_Rx_Wav_Standard;
+
+   procedure Do_Rx_Wav_Fast (Samples : Fhcss_Wav.Sample_Access) is
+      State       : Fhcss_Decoder_Fast.Decoder_State;
+      Events      : Fhcss_Decoder_Fast.Event_Array;
+      Event_Count : Natural;
+      Pos         : Natural := 0;
+      Chunk       : Sample_Array (0 .. Fhcss_Decoder_Fast.Feed_Chunk_Max - 1)
+        := (others => 0.0);
+      N           : Natural;
+   begin
+      Fhcss_Decoder_Fast.Init (State, Seed);
+      while Pos < Samples'Length loop
+         N := Natural'Min (Fhcss_Decoder_Fast.Feed_Chunk_Max,
+                           Samples'Length - Pos);
+         for J in 0 .. N - 1 loop
+            Chunk (J) := Samples (Pos + J);
+         end loop;
+         Fhcss_Decoder_Fast.Feed (State, Chunk (0 .. N - 1),
+                                  Events, Event_Count);
+         for E in 1 .. Event_Count loop
+            Emit_Event (Events (E));
+         end loop;
+         Pos := Pos + N;
+      end loop;
+   end Do_Rx_Wav_Fast;
+
+   procedure Do_Rx_Wav_Robust (Samples : Fhcss_Wav.Sample_Access) is
+      State       : Fhcss_Decoder_Robust.Decoder_State;
+      Events      : Fhcss_Decoder_Robust.Event_Array;
+      Event_Count : Natural;
+      Pos         : Natural := 0;
+      Chunk       : Sample_Array (0 .. Fhcss_Decoder_Robust.Feed_Chunk_Max - 1)
+        := (others => 0.0);
+      N           : Natural;
+   begin
+      Fhcss_Decoder_Robust.Init (State, Seed);
+      while Pos < Samples'Length loop
+         N := Natural'Min (Fhcss_Decoder_Robust.Feed_Chunk_Max,
+                           Samples'Length - Pos);
+         for J in 0 .. N - 1 loop
+            Chunk (J) := Samples (Pos + J);
+         end loop;
+         Fhcss_Decoder_Robust.Feed (State, Chunk (0 .. N - 1),
+                                    Events, Event_Count);
+         for E in 1 .. Event_Count loop
+            Emit_Event (Events (E));
+         end loop;
+         Pos := Pos + N;
+      end loop;
+   end Do_Rx_Wav_Robust;
+
+   procedure Do_Rx_Wav (Path : String) is
+      Samples : Fhcss_Wav.Sample_Access := null;
+   begin
+      Fhcss_Wav.Read_Wav (Path, Samples);
+      case Profile is
+         when Profile_Standard => Do_Rx_Wav_Standard (Samples);
+         when Profile_Fast     => Do_Rx_Wav_Fast (Samples);
+         when Profile_Robust   => Do_Rx_Wav_Robust (Samples);
+      end case;
       Emit_Status ("rx complete");
       Fhcss_Wav.Free (Samples);
    end Do_Rx_Wav;
 
-   procedure Do_Listen is
-      State       : Fhcss_Decoder.Decoder_State;
-      Events      : Fhcss_Decoder.Event_Array;
+   procedure Do_Listen (Record_Dev : Unbounded_String;
+                        Warn_Levels : Boolean) is
+      State_Std   : Fhcss_Decoder.Decoder_State;
+      State_Fast  : Fhcss_Decoder_Fast.Decoder_State;
+      State_Robust : Fhcss_Decoder_Robust.Decoder_State;
+      Events_Std  : Fhcss_Decoder.Event_Array;
+      Events_Fast : Fhcss_Decoder_Fast.Event_Array;
+      Events_Rob  : Fhcss_Decoder_Robust.Event_Array;
       Event_Count : Natural;
       Handle      : System.Address := System.Null_Address;
       Chunk       : Sample_Array (0 .. Fhcss_Decoder.Feed_Chunk_Max - 1)
@@ -371,23 +659,72 @@ procedure Fhcss_Modem is
       Levels      : Fhcss_Levels.Level_Array;
       Rms_Db      : Long_Float;
       Peak_Db     : Long_Float;
+      N_Level     : Natural;
+      Last_Warn   : Natural := 0;
    begin
-      Fhcss_Pulse.Open_Record (Handle);
-      Fhcss_Decoder.Init (State, Seed);
+      Fhcss_Pulse.Open_Record (Handle, To_String (Record_Dev));
+      case Profile is
+         when Profile_Standard => Fhcss_Decoder.Init (State_Std, Seed);
+         when Profile_Fast     => Fhcss_Decoder_Fast.Init (State_Fast, Seed);
+         when Profile_Robust   => Fhcss_Decoder_Robust.Init (State_Robust, Seed);
+      end case;
       Emit_Status ("listening");
       loop
          Fhcss_Pulse.Read_Record (Handle, Chunk);
-         Fhcss_Decoder.Feed (State, Chunk, Events, Event_Count);
-         for E in 1 .. Event_Count loop
-            Emit_Event (Events (E));
-         end loop;
+         case Profile is
+            when Profile_Standard =>
+               Fhcss_Decoder.Feed (State_Std, Chunk, Events_Std, Event_Count);
+               for E in 1 .. Event_Count loop
+                  Emit_Event (Events_Std (E));
+               end loop;
+            when Profile_Fast =>
+               Fhcss_Decoder_Fast.Feed
+                 (State_Fast, Chunk, Events_Fast, Event_Count);
+               for E in 1 .. Event_Count loop
+                  Emit_Event (Events_Fast (E));
+               end loop;
+            when Profile_Robust =>
+               Fhcss_Decoder_Robust.Feed
+                 (State_Robust, Chunk, Events_Rob, Event_Count);
+               for E in 1 .. Event_Count loop
+                  Emit_Event (Events_Rob (E));
+               end loop;
+         end case;
          Chunk_Count := Chunk_Count + 1;
          if Chunk_Count = 1 or else Chunk_Count mod 2 = 0 then
+            N_Level := Profile_Samples (Profile);
             Fhcss_Levels.Measure
-              (Chunk (Fhcss_Decoder.Feed_Chunk_Max - Symbol_Samples
+              (Profile,
+               Chunk (Fhcss_Decoder.Feed_Chunk_Max - N_Level
                       .. Fhcss_Decoder.Feed_Chunk_Max - 1),
                Levels, Rms_Db, Peak_Db);
-            Emit_Levels (State, Levels, Rms_Db, Peak_Db);
+            case Profile is
+               when Profile_Standard =>
+                  Emit_Levels (State_Std, Levels, Rms_Db, Peak_Db);
+               when Profile_Fast =>
+                  Emit_Levels (State_Fast, Levels, Rms_Db, Peak_Db);
+               when Profile_Robust =>
+                  Emit_Levels (State_Robust, Levels, Rms_Db, Peak_Db);
+            end case;
+            if Warn_Levels then
+               if Peak_Db >= -1.0 then
+                  if Last_Warn /= 1 then
+                     Emit_Status
+                       ("level warning: input peak " & Format_2 (Peak_Db)
+                        & " dBFS near clipping; lower microphone gain");
+                     Last_Warn := 1;
+                  end if;
+               elsif Rms_Db <= -55.0 and then Peak_Db >= -50.0 then
+                  if Last_Warn /= 2 then
+                     Emit_Status
+                       ("level warning: input RMS " & Format_2 (Rms_Db)
+                        & " dBFS is low; raise microphone gain or volume");
+                     Last_Warn := 2;
+                  end if;
+               else
+                  Last_Warn := 0;
+               end if;
+            end if;
          end if;
       end loop;
    end Do_Listen;
@@ -400,6 +737,11 @@ procedure Fhcss_Modem is
    Rx_Wav      : Unbounded_String := Null_Unbounded_String;
    Play_Flag   : Boolean := False;
    Listen_Flag : Boolean := False;
+   Play_Dev    : Unbounded_String := Null_Unbounded_String;
+   Record_Dev  : Unbounded_String := Null_Unbounded_String;
+   Gain        : Float := 1.0;
+   Pre_Roll_Ms : Natural := 2000;
+   Warn_Levels : Boolean := False;
    I           : Positive := 1;
    Tx_Mode     : Boolean;
    Rx_Mode     : Boolean;
@@ -440,8 +782,41 @@ begin
             end if;
             I := I + 1;
             Seed := Parse_Seed (Argument (I));
+         elsif A = "--profile" then
+            if I = Argument_Count then
+               raise Program_Error with "--profile needs a value";
+            end if;
+            I := I + 1;
+            Profile := Parse_Profile (Argument (I));
          elsif A = "--play" then
             Play_Flag := True;
+         elsif A = "--play-device" then
+            if I = Argument_Count then
+               raise Program_Error with "--play-device needs a value";
+            end if;
+            I := I + 1;
+            Play_Dev := To_Unbounded_String (Argument (I));
+         elsif A = "--record-device" then
+            if I = Argument_Count then
+               raise Program_Error with "--record-device needs a value";
+            end if;
+            I := I + 1;
+            Record_Dev := To_Unbounded_String (Argument (I));
+         elsif A = "--gain" then
+            if I = Argument_Count then
+               raise Program_Error with "--gain needs a value";
+            end if;
+            I := I + 1;
+            Gain := Parse_Gain (Argument (I));
+         elsif A = "--pre-roll" then
+            if I = Argument_Count then
+               raise Program_Error with "--pre-roll needs a value";
+            end if;
+            I := I + 1;
+            Pre_Roll_Ms := Parse_Natural_Value
+              (Argument (I), 0, 5000, "pre-roll");
+         elsif A = "--level-warnings" then
+            Warn_Levels := True;
          elsif A = "--listen" then
             Listen_Flag := True;
          elsif A = "--json" then
@@ -476,9 +851,10 @@ begin
    end if;
 
    if Tx_Mode then
-      Do_Tx (Has_Tx_Text, Tx_Text, Tx_File, Out_Wav, Play_Flag);
+      Do_Tx (Has_Tx_Text, Tx_Text, Tx_File, Out_Wav, Play_Flag,
+             Play_Dev, Gain, Pre_Roll_Ms);
    elsif Listen_Flag then
-      Do_Listen;
+      Do_Listen (Record_Dev, Warn_Levels);
    else
       Do_Rx_Wav (To_String (Rx_Wav));
    end if;

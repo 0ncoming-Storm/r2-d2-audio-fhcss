@@ -29,6 +29,8 @@ package Fhcss_Types with SPARK_Mode is
    Pi                  : constant := 3.141592653589793;
    Two_Pi              : constant := 6.283185307179586;
 
+   type Profile_Id is (Profile_Standard, Profile_Fast, Profile_Robust);
+
    subtype Unit_Float is Float range -1.0 .. 1.0;
    subtype Sample is Float range -2.0 .. 2.0;
    subtype Complex_Component is Float range -4.5 .. 4.5;

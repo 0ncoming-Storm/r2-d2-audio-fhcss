@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/fhcss_tables.ads and src/fhcss_tables.adb.
+"""Generate Ada tables for the standard, fast, and robust modem profiles.
 
 The values are computed in double precision from the FH-CSS formulas and
 baked into Ada constant arrays with constrained element subtypes, so SPARK
@@ -11,20 +11,37 @@ import os
 import sys
 
 FS = 48000
-BW = 1000.0
-FB = 625.0
-N = 1536
 M = 16
-TS = N / FS
-MU = BW / TS
-TAPER = 38
 BLOCK_SIZE = 256
-BLOCK_COUNT = N // BLOCK_SIZE
+
+PROFILES = {
+    "standard": {
+        "package": "Fhcss_Tables",
+        "file": "fhcss_tables",
+        "samples": 1536,
+        "bandwidth": 1000.0,
+        "base_frequency": 625.0,
+    },
+    "fast": {
+        "package": "Fhcss_Tables_Fast",
+        "file": "fhcss_tables_fast",
+        "samples": 1024,
+        "bandwidth": 1500.0,
+        "base_frequency": 656.25,
+    },
+    "robust": {
+        "package": "Fhcss_Tables_Robust",
+        "file": "fhcss_tables_robust",
+        "samples": 3072,
+        "bandwidth": 500.0,
+        "base_frequency": 625.0,
+    },
+}
 
 
-def tukey_window(n):
+def tukey_window(n, taper):
     w = [1.0] * n
-    k = TAPER
+    k = taper
     for i in range(k):
         v = 0.5 * (1.0 - math.cos(math.pi * i / k))
         w[i] = v
@@ -38,9 +55,9 @@ def fmt(v):
     return f"{v:.9e}"
 
 
-def validate(name, values, low, high):
-    if len(values) != N:
-        raise SystemExit(f"{name}: expected {N} values, got {len(values)}")
+def validate(name, values, low, high, n):
+    if len(values) != n:
+        raise SystemExit(f"{name}: expected {n} values, got {len(values)}")
     for i, value in enumerate(values):
         rounded = float(fmt(value))
         if (
@@ -63,15 +80,16 @@ def ada_block(values, per_line=6):
     return "     (" + ",\n      ".join(rows) + ")"
 
 
-def gen_accessor(name, values, public_type, helper_type, block_type):
+def gen_accessor(name, values, public_type, helper_type, block_type,
+                 block_count):
     parts = []
-    for block in range(BLOCK_COUNT):
+    for block in range(block_count):
         chunk = values[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE]
         parts.append(
             f"   {name}_{block} : constant {block_type} :=\n"
             f"{ada_block(chunk)};"
         )
-    for block in range(BLOCK_COUNT):
+    for block in range(block_count):
         parts.append(
             f"   function {name}_Block_{block} (I : Natural) return "
             f"{helper_type}\n"
@@ -82,12 +100,12 @@ def gen_accessor(name, values, public_type, helper_type, block_type):
             f"   end {name}_Block_{block};"
         )
     cases = []
-    for block in range(BLOCK_COUNT - 1):
+    for block in range(block_count - 1):
         cases.append(
             f"         when {block} =>\n"
             f"            return {name}_Block_{block} (I mod Block_Size);"
         )
-    last = BLOCK_COUNT - 1
+    last = block_count - 1
     cases.append(
         f"         when others =>\n"
         f"            return {name}_Block_{last} (I mod Block_Size);"
@@ -103,97 +121,103 @@ def gen_accessor(name, values, public_type, helper_type, block_type):
     return "\n\n".join(parts)
 
 
-def main():
-    if N % BLOCK_SIZE != 0:
+def build_profile(cfg):
+    package = cfg["package"]
+    n = cfg["samples"]
+    bw = cfg["bandwidth"]
+    fb = cfg["base_frequency"]
+    block_count = n // BLOCK_SIZE
+    if n % BLOCK_SIZE != 0:
         raise SystemExit("Symbol_Samples must be a multiple of Block_Size")
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out_ads = os.path.join(root, "src", "fhcss_tables.ads")
-    out_adb = os.path.join(root, "src", "fhcss_tables.adb")
-    w = tukey_window(N)
-    t = [n / FS for n in range(N)]
+    taper = round(0.025 * n)
+    mu = bw / (n / FS)
 
-    def up_phase(n):
-        tt = t[n]
-        return 2.0 * math.pi * (FB * tt + 0.5 * MU * tt * tt)
+    w = tukey_window(n, taper)
+    t = [i / FS for i in range(n)]
 
-    def down_phase(n):
-        tt = t[n]
-        return 2.0 * math.pi * (FB * tt + BW * tt - 0.5 * MU * tt * tt)
+    def up_phase(i):
+        tt = t[i]
+        return 2.0 * math.pi * (fb * tt + 0.5 * mu * tt * tt)
 
-    cos_v = [math.cos(2.0 * math.pi * k / N) for k in range(N)]
-    sin_v = [math.sin(2.0 * math.pi * k / N) for k in range(N)]
+    def down_phase(i):
+        tt = t[i]
+        return 2.0 * math.pi * (fb * tt + bw * tt - 0.5 * mu * tt * tt)
+
+    cos_v = [math.cos(2.0 * math.pi * k / n) for k in range(n)]
+    sin_v = [math.sin(2.0 * math.pi * k / n) for k in range(n)]
     up_re = []
     up_im = []
     dn_re = []
     dn_im = []
-    for n in range(N):
-        pu = up_phase(n)
-        pd = down_phase(n)
-        up_re.append(w[n] * math.cos(pu))
-        up_im.append(-w[n] * math.sin(pu))
-        dn_re.append(w[n] * math.cos(pd))
-        dn_im.append(-w[n] * math.sin(pd))
+    for i in range(n):
+        pu = up_phase(i)
+        pd = down_phase(i)
+        up_re.append(w[i] * math.cos(pu))
+        up_im.append(-w[i] * math.sin(pu))
+        dn_re.append(w[i] * math.cos(pd))
+        dn_im.append(-w[i] * math.sin(pd))
     energy = sum(v * v for v in w)
 
-    validate("window", w, 0.0, 1.0)
-    validate("trig_cos", cos_v, -1.0, 1.0)
-    validate("trig_sin", sin_v, -1.0, 1.0)
-    validate("up_re", up_re, -1.0, 1.0)
-    validate("up_im", up_im, -1.0, 1.0)
-    validate("down_re", dn_re, -1.0, 1.0)
-    validate("down_im", dn_im, -1.0, 1.0)
-    if w[0] != 0.0 or w[N - 1] != 0.0 or max(w) != 1.0:
+    validate("window", w, 0.0, 1.0, n)
+    validate("trig_cos", cos_v, -1.0, 1.0, n)
+    validate("trig_sin", sin_v, -1.0, 1.0, n)
+    validate("up_re", up_re, -1.0, 1.0, n)
+    validate("up_im", up_im, -1.0, 1.0, n)
+    validate("down_re", dn_re, -1.0, 1.0, n)
+    validate("down_im", dn_im, -1.0, 1.0, n)
+    if w[0] != 0.0 or w[n - 1] != 0.0 or max(w) != 1.0:
         raise SystemExit("window taper endpoints or peak are wrong")
-    if max(abs(w[i] - w[N - 1 - i]) for i in range(N)) > 1.0e-12:
+    if max(abs(w[i] - w[n - 1 - i]) for i in range(n)) > 1.0e-12:
         raise SystemExit("window symmetry check failed")
 
+    pre = "Symbol_Samples" if cfg["package"] == "Fhcss_Tables" else str(n)
     ads = f"""--  Generated by scripts/gen_tables.py. Do not edit by hand.
---  Window, baseband chirp templates and 1536-point DFT twiddle factors.
---  The data lives in fhcss_tables.adb as constant arrays with constrained
+--  Window, baseband chirp templates and {n}-point DFT twiddle factors.
+--  The data lives in {cfg["file"]}.adb as constant arrays with constrained
 --  element subtypes; SPARK proves every entry lies in its allowed range.
 with Fhcss_Types; use Fhcss_Types;
 
-package Fhcss_Tables with SPARK_Mode is
+package {package} with SPARK_Mode is
    function Window (I : Natural) return Unit_Float
      with Global => null,
-          Pre => I < Symbol_Samples,
+          Pre => I < {pre},
           Post => Window'Result >= 0.0 and Window'Result <= 1.0;
 
    Template_Energy : constant Float := {fmt(energy)};
 
    function Trig_Cos (I : Natural) return Unit_Float
      with Global => null,
-          Pre => I < Symbol_Samples,
+          Pre => I < {pre},
           Post => Trig_Cos'Result >= -1.0 and Trig_Cos'Result <= 1.0;
 
    function Trig_Sin (I : Natural) return Unit_Float
      with Global => null,
-          Pre => I < Symbol_Samples,
+          Pre => I < {pre},
           Post => Trig_Sin'Result >= -1.0 and Trig_Sin'Result <= 1.0;
 
    function Up_Re (I : Natural) return Unit_Float
      with Global => null,
-          Pre => I < Symbol_Samples,
+          Pre => I < {pre},
           Post => Up_Re'Result >= -1.0 and Up_Re'Result <= 1.0;
 
    function Up_Im (I : Natural) return Unit_Float
      with Global => null,
-          Pre => I < Symbol_Samples,
+          Pre => I < {pre},
           Post => Up_Im'Result >= -1.0 and Up_Im'Result <= 1.0;
 
    function Down_Re (I : Natural) return Unit_Float
      with Global => null,
-          Pre => I < Symbol_Samples,
+          Pre => I < {pre},
           Post => Down_Re'Result >= -1.0 and Down_Re'Result <= 1.0;
 
    function Down_Im (I : Natural) return Unit_Float
      with Global => null,
-          Pre => I < Symbol_Samples,
+          Pre => I < {pre},
           Post => Down_Im'Result >= -1.0 and Down_Im'Result <= 1.0;
 
    --  Windowed conjugate of the channel-0 baseband up-chirp (symbol 0).
    function Up_Template (I : Natural) return Complex
-     with Pre => I < Symbol_Samples,
+     with Pre => I < {pre},
           Post => Up_Template'Result.Re >= -1.0
                   and Up_Template'Result.Re <= 1.0
                   and Up_Template'Result.Im >= -1.0
@@ -201,25 +225,32 @@ package Fhcss_Tables with SPARK_Mode is
 
    --  Windowed conjugate of the channel-0 down-chirp (SFD).
    function Down_Template (I : Natural) return Complex
-     with Pre => I < Symbol_Samples,
+     with Pre => I < {pre},
           Post => Down_Template'Result.Re >= -1.0
                   and Down_Template'Result.Re <= 1.0
                   and Down_Template'Result.Im >= -1.0
                   and Down_Template'Result.Im <= 1.0;
-end Fhcss_Tables;
+end {package};
 """
     sections = [
         "   Block_Size : constant := 256;\n"
         "   subtype Window_Value is Float range 0.0 .. 1.0;\n"
         "   type Window_Block is array (0 .. Block_Size - 1) of Window_Value;\n"
         "   type Unit_Block is array (0 .. Block_Size - 1) of Unit_Float;",
-        gen_accessor("Window", w, "Unit_Float", "Window_Value", "Window_Block"),
-        gen_accessor("Trig_Cos", cos_v, "Unit_Float", "Unit_Float", "Unit_Block"),
-        gen_accessor("Trig_Sin", sin_v, "Unit_Float", "Unit_Float", "Unit_Block"),
-        gen_accessor("Up_Re", up_re, "Unit_Float", "Unit_Float", "Unit_Block"),
-        gen_accessor("Up_Im", up_im, "Unit_Float", "Unit_Float", "Unit_Block"),
-        gen_accessor("Down_Re", dn_re, "Unit_Float", "Unit_Float", "Unit_Block"),
-        gen_accessor("Down_Im", dn_im, "Unit_Float", "Unit_Float", "Unit_Block"),
+        gen_accessor("Window", w, "Unit_Float", "Window_Value",
+                     "Window_Block", block_count),
+        gen_accessor("Trig_Cos", cos_v, "Unit_Float", "Unit_Float",
+                     "Unit_Block", block_count),
+        gen_accessor("Trig_Sin", sin_v, "Unit_Float", "Unit_Float",
+                     "Unit_Block", block_count),
+        gen_accessor("Up_Re", up_re, "Unit_Float", "Unit_Float",
+                     "Unit_Block", block_count),
+        gen_accessor("Up_Im", up_im, "Unit_Float", "Unit_Float",
+                     "Unit_Block", block_count),
+        gen_accessor("Down_Re", dn_re, "Unit_Float", "Unit_Float",
+                     "Unit_Block", block_count),
+        gen_accessor("Down_Im", dn_im, "Unit_Float", "Unit_Float",
+                     "Unit_Block", block_count),
         "   function Up_Template (I : Natural) return Complex is\n"
         "   begin\n"
         "      return (Re => Up_Re (I), Im => Up_Im (I));\n"
@@ -231,14 +262,22 @@ end Fhcss_Tables;
     ]
     adb = (
         "--  Generated by scripts/gen_tables.py. Do not edit by hand.\n"
-        "package body Fhcss_Tables with SPARK_Mode is\n"
+        f"package body {package} with SPARK_Mode is\n"
         + "\n\n".join(sections)
-        + "\nend Fhcss_Tables;\n"
+        + f"\nend {package};\n"
     )
-    outputs = {
-        out_ads: ads,
-        out_adb: adb,
-    }
+    return ads, adb
+
+
+def main():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    outputs = {}
+    for cfg in PROFILES.values():
+        ads, adb = build_profile(cfg)
+        out_ads = os.path.join(root, "src", cfg["file"] + ".ads")
+        out_adb = os.path.join(root, "src", cfg["file"] + ".adb")
+        outputs[out_ads] = ads
+        outputs[out_adb] = adb
     if "--check" in sys.argv[1:]:
         ok = True
         for path, text in outputs.items():
