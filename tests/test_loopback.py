@@ -1,0 +1,156 @@
+"""End-to-end loopback tests for the FH-CSS acoustic modem CLI.
+
+Run with:  pytest tests/test_loopback.py -q
+The tests use only the standard library and the built fhcss_modem binary.
+"""
+
+from __future__ import annotations
+
+import array
+import json
+import math
+import os
+import random
+import shutil
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PAYLOAD = "SPARK Acoustic Test"
+
+
+def modem_bin() -> str:
+    env = os.environ.get("FHCSS_MODEM_BIN")
+    if env:
+        return env
+    candidate = REPO_ROOT / "bin" / "fhcss_modem"
+    if candidate.is_file():
+        return str(candidate)
+    found = shutil.which("fhcss_modem")
+    if found:
+        return found
+    pytest.skip("fhcss_modem binary not built")
+
+
+def run_modem(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [modem_bin(), *args],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def parse_events(stdout: str) -> list[dict]:
+    events = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        events.append(json.loads(line))
+    return events
+
+
+def mix_noise_and_echo(
+    src: Path,
+    dst: Path,
+    *,
+    noise_sigma: float = 0.08,
+    echo_gain: float = 0.35,
+    delay_ms: float = 30.0,
+    seed: int = 1234,
+) -> None:
+    """Add white noise and a delayed echo, then write a 48 kHz mono WAV."""
+    with wave.open(str(src), "rb") as w:
+        assert w.getnchannels() == 1
+        assert w.getsampwidth() == 2
+        assert w.getframerate() == 48000
+        frames = w.readframes(w.getnframes())
+    samples = array.array("h")
+    samples.frombytes(frames)
+    if sys.byteorder == "big":
+        samples.byteswap()
+
+    rng = random.Random(seed)
+    delay = int(48000 * delay_ms / 1000.0)
+    sigma = noise_sigma * 32767.0
+    n = len(samples)
+    mixed = [0.0] * n
+    for i, value in enumerate(samples):
+        y = value + rng.gauss(0.0, sigma)
+        if delay > 0 and i >= delay:
+            y += echo_gain * samples[i - delay]
+        mixed[i] = y
+
+    peak = 32767.0
+    out = array.array(
+        "h",
+        (int(max(-peak, min(peak, round(v)))) for v in mixed),
+    )
+    if sys.byteorder == "big":
+        out.byteswap()
+    with wave.open(str(dst), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(out.tobytes())
+
+
+def test_loopback_noise_and_echo(tmp_path: Path) -> None:
+    tx_wav = tmp_path / "tx.wav"
+    rx_wav = tmp_path / "rx.wav"
+
+    tx = run_modem("--tx-text", PAYLOAD, "--out-wav", str(tx_wav), "--json")
+    assert tx.returncode == 0, tx.stderr
+    assert tx_wav.is_file()
+    tx_events = parse_events(tx.stdout)
+    assert {"type": "status", "msg": "wav written"} in tx_events
+
+    with wave.open(str(tx_wav), "rb") as w:
+        assert w.getnchannels() == 1
+        assert w.getsampwidth() == 2
+        assert w.getframerate() == 48000
+
+    mix_noise_and_echo(tx_wav, rx_wav)
+
+    rx = run_modem("--rx-wav", str(rx_wav), "--json")
+    assert rx.returncode == 0, rx.stderr
+    events = parse_events(rx.stdout)
+    rx_events = [ev for ev in events if ev.get("type") == "rx"]
+    assert rx_events, f"no rx event; events={events}"
+    assert rx_events[0]["payload"] == PAYLOAD
+    assert rx_events[0]["bytes"] == len(PAYLOAD)
+    assert rx_events[0]["payload_hex"] == PAYLOAD.encode().hex()
+    assert isinstance(rx_events[0].get("snr"), (int, float))
+    assert rx_events[0]["snr"] > 0.0
+    assert rx_events[0].get("fec_corrected", 0) >= 0
+    assert any(
+        ev.get("type") == "status" and ev.get("msg") == "PREAMBLE LOCKED"
+        for ev in events
+    )
+
+
+def test_custom_seed_roundtrip(tmp_path: Path) -> None:
+    tx_wav = tmp_path / "seed.wav"
+    text = "Seed check 42!"
+    tx = run_modem(
+        "--tx-text", text, "--seed", "0x1234", "--out-wav", str(tx_wav), "--json"
+    )
+    assert tx.returncode == 0, tx.stderr
+
+    rx = run_modem("--rx-wav", str(tx_wav), "--seed", "0x1234", "--json")
+    assert rx.returncode == 0, rx.stderr
+    assert any(
+        ev.get("type") == "rx" and ev.get("payload") == text
+        for ev in parse_events(rx.stdout)
+    )
+
+    # The default seed must not decode a frame sent with another seed.
+    wrong = run_modem("--rx-wav", str(tx_wav), "--json")
+    assert wrong.returncode == 0, wrong.stderr
+    assert not any(ev.get("type") == "rx" for ev in parse_events(wrong.stdout))
